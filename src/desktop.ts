@@ -65,6 +65,8 @@ export type Target = { reference: string } | { window: string; point?: Point };
 /** Models get a picture of this size without a second change of its size. */
 const LONG_EDGE = 1280;
 const CLAIM_IDLE_MS = 5 * 60_000;
+/** Its windows ignore keys in the background without an error, but they take text. */
+const STORE_APP = "ApplicationFrameHost";
 /** Windows without a frame that cover the screen and hold nothing to use. */
 const SYSTEM = new Set(["program manager", "windows input experience", "nvidia geforce overlay"]);
 
@@ -775,7 +777,8 @@ export class Desktop {
       ? { pid, window_id, keys: [...modifiers, key] }
       : { pid, window_id, key, ...token };
     const tool = modifiers.length ? "hotkey" : "press_key";
-    return this.act(window, `pressed ${name}`, Desktop.ways({ tool, args }, real), { element });
+    const visible = real || window.app === STORE_APP;
+    return this.act(window, `pressed ${name}`, Desktop.ways({ tool, args }, visible), { element });
   }
 
   /** A native list gets its option directly. In all other lists the item is an element that gets selected. */

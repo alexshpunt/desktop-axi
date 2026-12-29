@@ -180,6 +180,18 @@ test("a point needs a screenshot of the window in its present size", async () =>
   await assert.rejects(click(10), fails("old_screenshot"));
 });
 
+test("keys go to a store app in the front, because it ignores them in the background", async () => {
+  const calculator = {
+    pid: 13,
+    window_id: 130,
+    title: "Calc",
+    app_name: "ApplicationFrameHost.exe",
+  };
+  const desktop = desktopOf(new FakeDriver(form(), calculator));
+  assert.equal((await desktop.press({ window: "Calc" }, "Enter")).data.real, true);
+  assert.equal((await desktop.press({ window: "shop" }, "Enter")).data.real, false);
+});
+
 test("a window of another agent gets no input", async () => {
   const driver = new FakeDriver(form());
   const desktop = desktopOf(driver);
