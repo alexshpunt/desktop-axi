@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import path from "node:path";
@@ -12,9 +12,9 @@ import { CommandError } from "./errors.ts";
 import { film } from "./film.ts";
 import { HELP } from "./help.ts";
 import { addressOf, ownerOf, type Answer, type Call } from "./protocol.ts";
-import { PACKAGED_RUNTIME } from "./runtime/native-runtime.ts";
+import { isFetching, PACKAGED_RUNTIME } from "./runtime/native-runtime.ts";
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const SELF = fileURLToPath(import.meta.url);
 /** A new build ends the background process of the old one. */
 const BUILD = `${VERSION}-${statSync(SELF).mtimeMs}`;
@@ -50,8 +50,8 @@ async function ask(request: Request): Promise<Answer> {
   const call: Call = { version: BUILD, request, ...(interop ? { interop } : {}) };
   for (let attempt = 0, started = false; attempt < 150; attempt++) {
     // Without this line, the first command looks as if it hangs.
-    const notice = setTimeout(() => {
-      if (!existsSync(path.join(PACKAGED_RUNTIME, "runtime")))
+    const notice = setTimeout(async () => {
+      if (await isFetching(PACKAGED_RUNTIME))
         console.error("Downloading the driver of desktop-axi. This happens once.");
     }, 3_000);
     const answer = await send(address, call).finally(() => clearTimeout(notice));

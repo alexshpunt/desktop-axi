@@ -5,6 +5,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -251,6 +252,12 @@ export async function fetchRuntime(
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
+}
+
+/** Whether `fetchRuntime` works on this directory now. */
+export async function isFetching(directory: string): Promise<boolean> {
+  const names = await readdir(directory).catch((): string[] => []);
+  return !names.includes("runtime") && names.some((name) => name.startsWith(".staging-"));
 }
 
 /** Copy checked Windows files to a source-specific host cache. Never replace an existing runtime. */
