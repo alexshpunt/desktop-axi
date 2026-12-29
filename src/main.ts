@@ -15,7 +15,7 @@ import { HELP } from "./help.ts";
 import { addressOf, ownerOf, type Answer, type Call } from "./protocol.ts";
 import { isFetching, PACKAGED_RUNTIME } from "./runtime/native-runtime.ts";
 
-const VERSION = "0.1.2";
+const VERSION = "0.1.3";
 const SELF = fileURLToPath(import.meta.url);
 /** A new build ends the background process of the old one. */
 const BUILD = `${VERSION}-${statSync(SELF).mtimeMs}`;

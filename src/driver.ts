@@ -176,7 +176,7 @@ export class CuaDriver implements Driver {
     pipe.stderr?.on("data", (chunk: Buffer) => {
       this.stderr = (this.stderr + chunk.toString()).slice(-2000);
     });
-    const client = new Client({ name: "desktop-axi", version: "0.1.2" });
+    const client = new Client({ name: "desktop-axi", version: "0.1.3" });
     client.onclose = () => {
       if (this.client === client) this.client = undefined;
     };
