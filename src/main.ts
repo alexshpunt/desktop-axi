@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { CommandError } from "./errors.ts";
 import { film } from "./film.ts";
 import { HELP } from "./help.ts";
 import { addressOf, ownerOf, type Answer, type Call } from "./protocol.ts";
+import { PACKAGED_RUNTIME } from "./runtime/native-runtime.ts";
 
 const VERSION = "0.1.0";
 const SELF = fileURLToPath(import.meta.url);
@@ -48,7 +49,12 @@ async function ask(request: Request): Promise<Answer> {
   const interop = process.env.WSL_INTEROP;
   const call: Call = { version: BUILD, request, ...(interop ? { interop } : {}) };
   for (let attempt = 0, started = false; attempt < 150; attempt++) {
-    const answer = await send(address, call);
+    // Without this line, the first command looks as if it hangs.
+    const notice = setTimeout(() => {
+      if (!existsSync(path.join(PACKAGED_RUNTIME, "runtime")))
+        console.error("Downloading the driver of desktop-axi. This happens once.");
+    }, 3_000);
+    const answer = await send(address, call).finally(() => clearTimeout(notice));
     if (answer && answer.code !== "outdated") return answer;
     if (!started || answer) {
       started = true;

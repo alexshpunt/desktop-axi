@@ -110,7 +110,9 @@ export async function verifyBundledRuntime(
   const hashes = await sha256Files(files, signal, interop);
   for (const [index, name] of REQUIRED.entries())
     if (hashes[index] !== runtime.files[name])
-      throw new Error(`native_runtime_hash_mismatch: ${name}`);
+      throw new Error(
+        `The file ${name} of the driver was changed. Remove the folder ${runtime.root}, then the next command downloads it again.`,
+      );
   signal?.throwIfAborted();
 }
 
@@ -230,10 +232,12 @@ export async function fetchRuntime(
     for (const [name, expected] of Object.entries(pins.files)) {
       const response = await fetch(new URL(name, pins.url), { signal });
       if (!response.ok)
-        throw new Error(`native_runtime_download_failed: ${name} (HTTP ${response.status})`);
+        throw new Error(
+          `Cannot download the driver of desktop-axi: ${response.url} answered with HTTP ${response.status}.`,
+        );
       const bytes = Buffer.from(await response.arrayBuffer());
       if (createHash("sha256").update(bytes).digest("hex") !== expected)
-        throw new Error(`native_runtime_hash_mismatch: ${name}`);
+        throw new Error(`The downloaded file ${response.url} is damaged. Repeat the command.`);
       await writeFile(path.join(staging, "runtime", name), bytes);
     }
     try {
