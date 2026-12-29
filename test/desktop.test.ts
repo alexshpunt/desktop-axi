@@ -186,8 +186,12 @@ test("a point needs a screenshot of the window in its present size", async () =>
           data: { capture_id: "fresh", screenshot_width: 800, screenshot_height: 600 },
         }
       : get?.({});
-  await desktop.screenshot("shop", false);
+  await desktop.screenshot("shop");
   await click(10);
+  // A look at a part does not change what a point means.
+  const { data } = await desktop.screenshot("shop", { region: "700,500,400,50" });
+  assert.deepEqual(data.crop, { x: 700, y: 500, width: 100, height: 50 });
+  await click(799);
   await assert.rejects(click(900), fails("bad_point"));
   driver.windows[0]!.bounds = { x: 100, y: 100, width: 500, height: 600 };
   await assert.rejects(click(10), fails("old_screenshot"));

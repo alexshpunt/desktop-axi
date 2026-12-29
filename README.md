@@ -63,7 +63,8 @@ An agent is known by the session in its environment. `DESKTOP_AXI_SESSION` sets 
 
 - It controls only Windows desktops.
 - Programs that run as administrator take no input from a driver without these rights.
-- A film (`record`) needs `ffmpeg`.
+- A film (`record`) and a part of a window (`--region`) need `ffmpeg` on the computer of the agent.
+- `screenshot screen` and `record screen` show the main screen. An action still needs a window.
 
 ## Development
 

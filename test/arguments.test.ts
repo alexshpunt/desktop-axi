@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseCommand, targetOf } from "../src/arguments.ts";
+import { parseCommand, regionOf, targetOf } from "../src/arguments.ts";
+import { cropOf } from "../src/capture.ts";
 import { chordOf } from "../src/keys.ts";
 
 test("keys have the names of the driver", () => {
@@ -32,4 +33,13 @@ test("text after -- is no option, and a program gets its own arguments", () => {
   const { args, rest } = parseCommand(["open", "code", "--", "--wait"]);
   assert.deepEqual({ args, rest }, { args: ["code"], rest: ["--wait"] });
   assert.throws(() => parseCommand(["click", "@e5", "--dubble"]));
+});
+
+test("a region has the pixels of the small picture and gives those of the exact one", () => {
+  const region = regionOf("100,50,200,100")!;
+  assert.deepEqual(cropOf(region, 3840, 2560), { x: 300, y: 150, width: 600, height: 300 });
+  assert.deepEqual(cropOf(region, 800, 600), { x: 100, y: 50, width: 200, height: 100 });
+  assert.throws(() => cropOf([1300, 0, 10, 10], 3840, 2560));
+  for (const wrong of ["1,2,3", "1,2,3,x", "1,2,0,5", "-1,2,3,4", "1,2,3,4,5"])
+    assert.throws(() => regionOf(wrong), wrong);
 });

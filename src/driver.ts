@@ -83,10 +83,15 @@ async function liveInterop(preferred: string | undefined): Promise<string> {
 }
 
 /** Starts small helpers on the machine of the desktop. */
-async function helperRunner({ machine, interop }: DriverOptions): Promise<CommandRunner> {
+export async function helperRunner({ machine, interop }: DriverOptions): Promise<CommandRunner> {
   if (!machine)
     return localRunner(process.platform === "linux" ? await liveInterop(interop()) : undefined);
-  if ((await remoteTransport(machine)) === "windows") return windowsSshRunner(machine);
+  if ((await remoteTransport(machine)) === "windows") {
+    const runner = windowsSshRunner(machine);
+    await prepareSessionHost(runner.direct!);
+    await ensureSessionHost(machine);
+    return runner;
+  }
   return sshRunner(machine, await selectRemoteInterop(sshRunner(machine)));
 }
 
@@ -171,7 +176,7 @@ export class CuaDriver implements Driver {
     pipe.stderr?.on("data", (chunk: Buffer) => {
       this.stderr = (this.stderr + chunk.toString()).slice(-2000);
     });
-    const client = new Client({ name: "desktop-axi", version: "0.1.1" });
+    const client = new Client({ name: "desktop-axi", version: "0.1.2" });
     client.onclose = () => {
       if (this.client === client) this.client = undefined;
     };

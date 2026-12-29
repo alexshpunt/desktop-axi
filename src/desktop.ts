@@ -1,5 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { regionOf } from "./arguments.ts";
 import { Activity, type Mark, type Place } from "./activity.ts";
+import { cropOf, LONG_EDGE } from "./capture.ts";
 import { codeOf, deliver, reasonOf, type Delivery, type Way } from "./delivery.ts";
 import type { Data, Driver } from "./driver.ts";
 import { CommandError } from "./errors.ts";
@@ -63,7 +65,6 @@ export interface Point {
 export type Target = { reference: string } | { window: string; point?: Point };
 
 /** Models get a picture of this size without a second change of its size. */
-const LONG_EDGE = 1280;
 const CLAIM_IDLE_MS = 5 * 60_000;
 /** Its windows ignore keys in the background without an error, but they take text. */
 const STORE_APP = "ApplicationFrameHost";
@@ -454,7 +455,12 @@ export class Desktop {
     return { element, elements };
   }
 
-  async screenshot(query: string, full: boolean): Promise<Result & { image: Buffer }> {
+  async screenshot(
+    query: string,
+    { full = false, region }: { full?: boolean; region?: string } = {},
+  ): Promise<Result & { image: Buffer }> {
+    const part = regionOf(region);
+    const exact = full || !!part;
     const window = await this.window(query);
     const { pid, window_id } = window;
     const data = await this.read("get_window_state", {
@@ -462,21 +468,23 @@ export class Desktop {
       window_id,
       include_accessibility_tree: false,
       minimized_capture: "peek",
-      max_image_dimension: full ? 0 : LONG_EDGE,
+      max_image_dimension: exact ? 0 : LONG_EDGE,
       // A full picture is only for the eyes. Points stay pixels of the last small one.
-      ...(full ? { display_only: true } : {}),
+      ...(exact ? { display_only: true } : {}),
     });
     const image = data.image as Buffer | undefined;
     if (!image) throw new CommandError(`Windows gave no picture of ${label(window)}.`);
     const width = Number(data.screenshot_width);
     const height = Number(data.screenshot_height);
-    if (!full) {
+    if (!exact) {
       const { width: windowWidth, height: windowHeight } = window.bounds;
       this.shots.set(window.name, { width, height, windowWidth, windowHeight });
     }
+    const crop = part && cropOf(part, width, height);
+    const size = crop ? { width: crop.width, height: crop.height } : { width, height };
     return {
-      text: `${label(window)} ${width}x${height}`,
-      data: { window: window.name, width, height },
+      text: `${label(window)} ${size.width}x${size.height}`,
+      data: { window: window.name, ...size, ...(crop ? { crop } : {}) },
       image,
     };
   }

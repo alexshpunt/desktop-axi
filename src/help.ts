@@ -7,6 +7,7 @@ export const HELP = `desktop-axi controls windows of programs on Windows. For we
       --all               also what is scrolled out of view   --limit N    more rows
   desktop-axi text @e5                      Print the complete text of an element
   desktop-axi screenshot <window> FILE.png  Write a picture. Then open the file to see it
+      --region X,Y,W,H    only this part, in pixels of the whole picture, with all its details
       --full              every pixel, to read small text. Points do not refer to this picture
 
 Act on an element (@e5), or on a point of the last screenshot (WINDOW 120,80):
@@ -26,7 +27,12 @@ Windows:
   move <window> x,y    resize <window> 1200x800
   wait <window>                             Until the window is there
       --text TEXT   --gone TEXT   --closed   --timeout SECONDS (10)
-  record <window> FILE.mp4 --seconds N      A film. Run it in the background to act at the same time
+  record <window> FILE.mp4 --seconds N      A film, also with --region. Run it in the background to act
+                                            at the same time
+
+The whole computer:
+  screenshot screen FILE.png    record screen FILE.mp4 --seconds N    The main screen, only to look at it
+  record sound FILE.wav --seconds N         What the computer plays
 
 A window is its short name (w3), its program (notepad) or a part of its title.
 An action works in the background if the program permits it. If an action had no effect, add --real:

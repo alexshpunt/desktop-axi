@@ -9,12 +9,13 @@ import { numberOf, parseCommand } from "./arguments.ts";
 import type { Request } from "./commands.ts";
 import { serve } from "./daemon.ts";
 import { CommandError } from "./errors.ts";
-import { film } from "./film.ts";
+import type { Crop } from "./capture.ts";
+import { convertSound, cropPicture, film } from "./film.ts";
 import { HELP } from "./help.ts";
 import { addressOf, ownerOf, type Answer, type Call } from "./protocol.ts";
 import { isFetching, PACKAGED_RUNTIME } from "./runtime/native-runtime.ts";
 
-const VERSION = "0.1.1";
+const VERSION = "0.1.2";
 const SELF = fileURLToPath(import.meta.url);
 /** A new build ends the background process of the old one. */
 const BUILD = `${VERSION}-${statSync(SELF).mtimeMs}`;
@@ -90,12 +91,12 @@ async function main(argv: string[]): Promise<void> {
   if (command === "record") {
     if (!file || !options.seconds)
       throw new CommandError(
-        "Write it so: desktop-axi record WINDOW FILE.mp4 --seconds 5",
+        "Write it so: desktop-axi record WINDOW FILE.mp4 --seconds 5. In place of a window: screen, or sound with FILE.wav",
         undefined,
         "usage",
       );
     numberOf("--seconds", options.seconds, 5, 300);
-    numberOf("--fps", options.fps, 8, 20);
+    numberOf("--fps", options.fps, 8, 30);
   }
   const answer = await ask({ command, args, rest, options });
   if (!answer.ok) throw new CommandError(answer.text, answer.help, answer.code);
@@ -103,22 +104,31 @@ async function main(argv: string[]): Promise<void> {
   const data = { ...answer.data };
   if (answer.image) {
     data.file = await save(file!, Buffer.from(answer.image, "base64"));
+    if (data.crop) await cropPicture(String(data.file), data.crop as Crop);
+    delete data.crop;
     text = `${file} ${text}`;
   }
   if (command === "record") {
     const folder = String(data.folder);
-    const frames = data.frames as { file: string; at: number }[];
+    const frames = data.frames as { file: string; at: number }[] | undefined;
+    const target = path.resolve(file!);
     try {
-      text = await film(frames, path.resolve(file!));
+      if (frames) text = await film(frames, target, data.crop as Crop | undefined);
+      else {
+        await convertSound(String(data.sound), target);
+        text = `${target}: ${options.seconds} s of what the computer plays`;
+      }
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
-    delete data.folder;
-    data.frames = frames.length;
-    data.file = path.resolve(file!);
+    for (const name of ["folder", "sound", "crop"]) delete data[name];
+    if (frames) data.frames = frames.length;
+    data.file = target;
   }
-  if (!command && !options.json)
-    text += "\n\nNext: desktop-axi snapshot w1. For all commands: desktop-axi --help";
+  if (!command && !options.json) {
+    const next = /^w\d+/m.exec(text)?.[0];
+    text += `\n\nNext: desktop-axi ${next ? `snapshot ${next}` : "open PROGRAM"}. For all commands: desktop-axi --help`;
+  }
   console.log(options.json ? JSON.stringify(data) : text);
 }
 

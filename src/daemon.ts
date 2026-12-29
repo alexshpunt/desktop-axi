@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { regionOf } from "./arguments.ts";
+import { captureScreen, captureSound, cropOf, LONG_EDGE, type Crop } from "./capture.ts";
 import { run, type Request } from "./commands.ts";
 import { Desktop, type Memory, type Result } from "./desktop.ts";
 import { CuaDriver, type DriverOptions } from "./driver.ts";
@@ -52,9 +54,57 @@ export async function serve(owner: string, version: string): Promise<void> {
   };
   const save = () => writeFile(file, JSON.stringify({ ...saved, ...Object.fromEntries(memories) }));
 
+  /** One picture of the main screen. */
+  const screenshotOfScreen = async ({ options }: Request): Promise<Result> => {
+    const { machine, region, full } = options;
+    regionOf(region);
+    let result: Result | undefined;
+    const wish = { ...(region ? { region } : {}), edge: full || region ? 0 : LONG_EDGE };
+    await captureScreen(optionsFor(machine), wish, ({ image, width, height }) => {
+      result = { text: `screen ${width}x${height}`, data: { width, height }, image };
+    });
+    if (!result) throw new CommandError("Windows gave no picture of the screen.");
+    return result;
+  };
+
+  const recordSound = async ({ options }: Request): Promise<Result> => {
+    const sound = await captureSound(optionsFor(options.machine), Number(options.seconds ?? 5));
+    const folder = await mkdtemp(path.join(tmpdir(), "desktop-axi-record-"));
+    const file = path.join(folder, "sound.wav");
+    await writeFile(file, sound);
+    return { text: "", data: { folder, sound: file } };
+  };
+
+  const recordScreen = async ({ options }: Request): Promise<Result> => {
+    const { machine, region } = options;
+    regionOf(region);
+    const folder = await mkdtemp(path.join(tmpdir(), "desktop-axi-record-"));
+    const frames: { file: string; at: number }[] = [];
+    const wish = {
+      ...(region ? { region } : {}),
+      seconds: Number(options.seconds ?? 5),
+      fps: Number(options.fps ?? 15),
+      edge: 1920,
+    };
+    try {
+      await captureScreen(optionsFor(machine), wish, async ({ image, at }) => {
+        const file = path.join(folder, `${String(frames.length).padStart(5, "0")}.jpg`);
+        frames.push({ file, at });
+        await writeFile(file, image);
+      });
+      if (!frames.length) throw new CommandError("Windows gave no picture of the screen.");
+    } catch (error) {
+      await rm(folder, { recursive: true, force: true });
+      throw error;
+    }
+    return { text: "", data: { folder, frames } };
+  };
+
   /** Pictures of a window with their times. The caller makes the film. It has its own driver, so actions go on. */
   const record = async (request: Request): Promise<Result> => {
     const { machine } = request.options;
+    const region = regionOf(request.options.region);
+    let crop: Crop | undefined;
     const window = await inTurn(seatOf(machine), (desktop) =>
       desktop.window(request.args[0] ?? ""),
     );
@@ -73,7 +123,7 @@ export async function serve(owner: string, version: string): Promise<void> {
           window_id,
           include_accessibility_tree: false,
           display_only: true,
-          max_image_dimension: 1280,
+          max_image_dimension: region ? 0 : LONG_EDGE,
         });
         if (!reply.image) {
           if (frames.length) break;
@@ -81,10 +131,14 @@ export async function serve(owner: string, version: string): Promise<void> {
             `Windows gave no picture of the window: ${reply.text.slice(0, 200)}`,
           );
         }
-        started ||= before;
+        // The first picture also waits for the start of the driver, which is no part of the film.
+        const at = started ? before - started : 0;
+        started ||= Date.now();
+        const { screenshot_width, screenshot_height } = reply.data;
+        if (region) crop ??= cropOf(region, Number(screenshot_width), Number(screenshot_height));
         const frame = path.join(folder, `${String(frames.length).padStart(5, "0")}.png`);
         await writeFile(frame, reply.image);
-        frames.push({ file: frame, at: before - started });
+        frames.push({ file: frame, at });
         if (Date.now() - started >= seconds * 1000) break;
         await delay(Math.max(0, pause - (Date.now() - before)));
       }
@@ -94,7 +148,14 @@ export async function serve(owner: string, version: string): Promise<void> {
     } finally {
       await driver.close();
     }
-    return { text: "", data: { folder, frames, window: window.name } };
+    return { text: "", data: { folder, frames, window: window.name, ...(crop ? { crop } : {}) } };
+  };
+
+  /** What concerns the whole computer and not a window. */
+  const captures: Record<string, (request: Request) => Promise<Result>> = {
+    "screenshot screen": screenshotOfScreen,
+    "record screen": recordScreen,
+    "record sound": recordSound,
   };
 
   const inTurn = <T>(seat: Seat, work: (desktop: Desktop) => Promise<T>): Promise<T> => {
@@ -108,8 +169,10 @@ export async function serve(owner: string, version: string): Promise<void> {
     const { request } = call;
     try {
       const { machine } = request.options;
-      const result =
-        request.command === "record"
+      const capture = captures[`${request.command} ${request.args[0]}`];
+      const result = capture
+        ? await capture(request)
+        : request.command === "record"
           ? await record(request)
           : await inTurn(seatOf(machine), (desktop) => run(desktop, request));
       return {

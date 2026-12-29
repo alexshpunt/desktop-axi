@@ -52,7 +52,10 @@ export async function run(
       return desktop.text(need(reference, "text @e5"));
     }
     case "screenshot":
-      return desktop.screenshot(need(first, "screenshot WINDOW FILE.png"), options.full === true);
+      return desktop.screenshot(need(first, "screenshot WINDOW FILE.png"), {
+        full: options.full === true,
+        ...(options.region ? { region: options.region } : {}),
+      });
     case "click":
     case "dblclick": {
       const { target } = targetOf(args);
