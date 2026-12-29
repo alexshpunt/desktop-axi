@@ -135,6 +135,19 @@ test("fill ends when the field has the text, and tells when it does not take it"
   await assert.rejects(desktop.fill(name, "Bob"), fails("not_filled"));
 });
 
+test("fill types into a field of a Windows dialog, which ignores a value", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  const field = driver.windows[0]!.elements![1]!;
+  Object.assign(field, { class_name: "Edit", value: "Untitled" });
+  driver.on.semantic_action = ({ value }) => void (field.value = String(value));
+  driver.on.type_text = ({ text }) => void (field.value += String(text));
+  const { text } = await desktop.fill(await referenceTo(desktop, "Name"), "house.png");
+  assert.equal(field.value, "house.png");
+  assert.ok(driver.tools.includes("type_text"));
+  assert.match(text, /^filled/);
+});
+
 test("select takes the option of a combo box, and the item of any other list", async () => {
   const driver = new FakeDriver(form());
   const desktop = desktopOf(driver);
@@ -190,6 +203,21 @@ test("keys go to a store app in the front, because it ignores them in the backgr
   const desktop = desktopOf(new FakeDriver(form(), calculator));
   assert.equal((await desktop.press({ window: "Calc" }, "Enter")).data.real, true);
   assert.equal((await desktop.press({ window: "shop" }, "Enter")).data.real, false);
+});
+
+test("menu does not click a menu that is open already", async () => {
+  const driver = new FakeDriver(form());
+  driver.windows[0]!.elements!.push(
+    { role: "MenuItem", name: "File" },
+    { role: "MenuItem", name: "Save as", parent_index: 8 },
+  );
+  const desktop = desktopOf(driver);
+  driver.on.invoke_menu = () =>
+    refused("invalid_arguments", { message: "segment 2 was not found" });
+  const clicked: (string | undefined)[] = [];
+  driver.on.click = (args) => void clicked.push(driver.element(args)?.name);
+  await desktop.menu("shop", ["File", "Save as"]);
+  assert.deepEqual(clicked, ["Save as"]);
 });
 
 test("a window of another agent gets no input", async () => {

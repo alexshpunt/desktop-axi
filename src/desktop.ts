@@ -566,7 +566,7 @@ export class Desktop {
     window: Window,
     done: string,
     ways: Way[],
-    place: { element?: Element; point?: Point } = {},
+    place: { element?: Element; point?: Point; check?: () => Promise<boolean> } = {},
   ): Promise<Result> {
     await this.claim(window);
     const before = new Set(this.windows.keys());
@@ -596,6 +596,7 @@ export class Desktop {
     }
     if (codeOf(delivery.reply) === "human_stop") this.stop();
     const changes = await this.changes(before, window);
+    const confirmed = delivery.confirmed || ((await place.check?.()) ?? false);
     // Input that opens a dialog or closes the window takes away the place where the driver looks for its effect.
     const uncertain =
       delivery.uncertain && !(/foreground_lost/.test(delivery.reply.text) && changes.length);
@@ -606,13 +607,13 @@ export class Desktop {
     if (uncertain)
       lines[0] = `Not sure if this worked: ${done} in ${label(window)}. ${reasonOf(delivery.reply)} Look at the window before you repeat it.`;
     else if (delivery.busy) lines[0] += ". The program is still busy with it";
-    else if (!delivery.confirmed && !changes.length) lines[0] += ". If nothing changed, add --real";
+    else if (!confirmed && !changes.length) lines[0] += ". If nothing changed, add --real";
     return {
       text: [...lines, ...changes].join("\n"),
       data: {
         window: window.name,
         done,
-        confirmed: delivery.confirmed,
+        confirmed,
         real: delivery.way.real === true,
         changes,
       },
@@ -708,8 +709,19 @@ export class Desktop {
     this.guard();
     const { window, element } = await this.reference(reference);
     const { pid, window_id } = window;
-    const args = { pid, window_id, element_token: element.element_token, value };
     const done = `filled ${elementLabel(element)}`;
+    // The file dialogs of Windows show a text that they got as a value, and then use the old one.
+    if (!real && value && !value.includes("\n") && element.class_name === "Edit") {
+      await this.fill(reference, "");
+      await this.click({ reference });
+      const typing = { tool: "type_text", args: { pid, window_id, text: value } };
+      const result = await this.act(window, done, Desktop.ways(typing, false), {
+        element,
+        check: async () => (await this.holds(reference, value)) === true,
+      });
+      if (result.data.confirmed) return result;
+    }
+    const args = { pid, window_id, element_token: element.element_token, value };
     const quiet: Way[] = [
       { tool: "semantic_action", args: { ...args, operation: "set_value" } },
       { tool: "set_value", args: { ...args, delivery_mode: "background" } },
@@ -961,6 +973,9 @@ export class Desktop {
     }
     let result: Result | undefined;
     for (const [index, name] of path.entries()) {
+      const next = path[index + 1];
+      // The menu can be open already, and a second click closes it. The driver leaves it so when it did not find the item.
+      if (next !== undefined && "reference" in (await this.menuItem(window, next, 1))) continue;
       const item = await this.menuItem(window, name);
       if ("names" in item) {
         if (index) await this.press({ window: window.name }, "Escape").catch(() => undefined);
@@ -976,14 +991,15 @@ export class Desktop {
   private async menuItem(
     window: Window,
     name: string,
+    attempts = 8,
   ): Promise<{ reference: string } | { names: string[] }> {
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 1; ; attempt++) {
       const { elements } = await this.elements(window, { max_elements: 1500 });
       const references = this.remember(window, elements);
       const items = elements.filter((element) => /^menuitem|menubutton$/.test(roleOf(element)));
       const item = items.findLast((element) => menuName(nameOf(element)) === menuName(name));
       if (item) return { reference: references.get(item.element_index)! };
-      if (attempt === 4) return { names: items.map(nameOf).filter(Boolean) };
+      if (attempt === attempts) return { names: items.map(nameOf).filter(Boolean) };
       await delay(150);
     }
   }
