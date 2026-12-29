@@ -67,6 +67,8 @@ const CLAIM_IDLE_MS = 5 * 60_000;
 /** Windows without a frame that cover the screen and hold nothing to use. */
 const SYSTEM = new Set(["program manager", "windows input experience", "nvidia geforce overlay"]);
 
+const some = (names: string[], most = 30) =>
+  names.slice(0, most).join(", ") + (names.length > most ? ` and ${names.length - most} more` : "");
 const quote = (text: string) => `"${text.length > 60 ? `${text.slice(0, 60)}…` : text}"`;
 const label = (window: Window) => `${window.name} ${quote(window.title || window.app)}`;
 const elementLabel = (element: Element) =>
@@ -432,7 +434,7 @@ export class Desktop {
   }
 
   /** Reads an element again, as it is now. */
-  private async again(reference: string): Promise<{ element: Element }> {
+  private async again(reference: string): Promise<{ element: Element; elements: Element[] }> {
     const { window, element: old, key } = await this.reference(reference);
     // Its own session, so the references of the last snapshot stay good.
     const { elements } = await this.elements(window, { max_elements: 1500, session: "wait" });
@@ -443,7 +445,7 @@ export class Desktop {
         : item.element_index === old.element_index && nameOf(item) === nameOf(old),
     );
     if (!element) throw gone(reference);
-    return { element };
+    return { element, elements };
   }
 
   async screenshot(query: string, full: boolean): Promise<Result & { image: Buffer }> {
@@ -779,20 +781,49 @@ export class Desktop {
     const { pid, window_id } = window;
     const args = { pid, window_id, element_token: element.element_token };
     if (option === undefined)
-      return this.act(
-        window,
-        `selected ${elementLabel(element)}`,
-        [
-          { tool: "semantic_action", args: { ...args, operation: "select" } },
-          { tool: "click", args: { ...args, delivery_mode: "background" } },
-        ],
-        { element },
-      );
-    return this.act(
-      window,
-      `selected ${quote(option)} in ${elementLabel(element)}`,
-      [{ tool: "set_value", args: { ...args, value: option } }],
-      { element },
+      return this.act(window, `selected ${elementLabel(element)}`, Desktop.selecting(args), {
+        element,
+      });
+    const done = `selected ${quote(option)} in ${elementLabel(element)}`;
+    if (roleOf(element) !== "combobox") {
+      const items = await this.items(reference);
+      const item = items.find((entry) => nameOf(entry) === option);
+      if (item) {
+        const { element_token } = item;
+        const ways = Desktop.selecting({ pid, window_id, element_token, session: "wait" });
+        return this.act(window, done, ways, { element: item });
+      }
+      if (items.length)
+        throw new CommandError(
+          `${elementLabel(element)} has no ${quote(option)}. It has: ${some(items.map(nameOf))}`,
+        );
+    }
+    return this.act(window, done, [{ tool: "set_value", args: { ...args, value: option } }], {
+      element,
+    });
+  }
+
+  /** The click comes first, because some lists do not tell their program about a selection without one. */
+  private static selecting(args: Data): Way[] {
+    return [
+      { tool: "click", args: { ...args, delivery_mode: "background" } },
+      { tool: "semantic_action", args: { ...args, operation: "select" } },
+    ];
+  }
+
+  /** What one can select inside an element. */
+  private async items(reference: string): Promise<Element[]> {
+    const { element, elements } = await this.again(reference);
+    const inside = new Set([element.element_index]);
+    // A parent comes before its children.
+    for (const { element_index, parent_index } of elements)
+      if (inside.has(parent_index ?? -1)) inside.add(element_index);
+    return elements.filter(
+      (entry) =>
+        entry !== element &&
+        inside.has(entry.element_index) &&
+        /^(listitem|treeitem|tab|row)$/.test(roleOf(entry)) &&
+        nameOf(entry),
     );
   }
 

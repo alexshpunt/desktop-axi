@@ -1,7 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { SSH_OPTIONS, execute, psString, runPowerShell, type CommandRunner } from "./runner.ts";
+import { execute, psString, runPowerShell, type CommandRunner } from "./runner.ts";
+import { SSH_OPTIONS } from "./ssh-connection.ts";
 
 /**
  * A Windows machine reached over SSH without WSL. Windows OpenSSH starts every login in the services session, which

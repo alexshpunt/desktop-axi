@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { SSH_OPTIONS } from "./ssh-connection.ts";
 
 /**
  * Where native helpers run: Windows itself when Pi runs there, this WSL (Windows reached through interop) or another
@@ -250,21 +251,6 @@ export function remoteCommand(
   const script = `exec env ${assignments.join(" ")} ${[file, ...args].map(quote).join(" ")}`;
   return `bash -c 'eval "$(printf %s ${Buffer.from(script).toString("base64")} | base64 -d)"'`;
 }
-
-/** OpenSSH options: keys and host trust stay in the user's SSH config; never prompt. */
-export const SSH_OPTIONS = [
-  "-T",
-  "-o",
-  "BatchMode=yes",
-  "-o",
-  "StrictHostKeyChecking=yes",
-  "-o",
-  "ConnectTimeout=10",
-  "-o",
-  "ServerAliveInterval=15",
-  "-o",
-  "ServerAliveCountMax=3",
-];
 
 /** Run helpers on another machine's WSL over SSH. When SSH ends, helpers see EOF on stdin and exit. */
 export function sshRunner(alias: string, interop?: string): CommandRunner {

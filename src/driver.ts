@@ -8,13 +8,8 @@ import { findRuntime } from "./runtime/native-runtime.ts";
 import { selectRemoteInterop } from "./runtime/remote-interop.ts";
 import { prepareRemoteRuntime } from "./runtime/remote-runtime.ts";
 import { remoteTransport } from "./runtime/remote-transport.ts";
-import {
-  type CommandRunner,
-  localRunner,
-  remoteCommand,
-  SSH_OPTIONS,
-  sshRunner,
-} from "./runtime/runner.ts";
+import { type CommandRunner, localRunner, remoteCommand, sshRunner } from "./runtime/runner.ts";
+import { shareConnection, SSH_OPTIONS } from "./runtime/ssh-connection.ts";
 import {
   ensureSessionHost,
   prepareSessionHost,
@@ -99,6 +94,7 @@ async function transport(options: DriverOptions): Promise<StdioClientTransport> 
   const env = variables(options);
   const { machine } = options;
   if (machine) {
+    await shareConnection(machine);
     if ((await remoteTransport(machine)) === "windows") {
       const runner = windowsSshRunner(machine);
       await prepareSessionHost(runner.direct!);
