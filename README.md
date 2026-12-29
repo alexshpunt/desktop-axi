@@ -1,0 +1,79 @@
+# desktop-axi
+
+`desktop-axi` controls the windows of Windows programs from the command line. It is made for coding agents: an agent reads a window as text, and then clicks, types and looks again. For web pages, use [agent-browser](https://github.com/vercel-labs/agent-browser).
+
+The project follows the [AXI](https://axi.md/) pattern, as [linear-axi](https://github.com/alexshpunt/linear-axi) and [websearch-axi](https://github.com/alexshpunt/websearch-axi).
+
+```console
+$ desktop-axi open notepad
+opened w1 "Untitled - Notepad"
+$ desktop-axi snapshot w1 --interactive
+w1 "Untitled - Notepad" Notepad
+- document "Text editor" [ref=e2]
+- menuitem "File" [ref=e7]
+...
+$ desktop-axi fill @e2 "Hello"
+filled document "Text editor" in w1 "Untitled - Notepad"
+$ desktop-axi menu w1 "File > Save as"
+chose File > Save as in w1 "Untitled - Notepad"
+Opened w2 "Save as"
+```
+
+`desktop-axi --help` shows all commands on one page.
+
+## Install
+
+You need Node.js 22 or newer, and one of these:
+
+- Windows 10 or 11, x64
+- WSL on such a computer
+- Any system that reaches such a computer with SSH
+
+```sh
+npm install -g https://github.com/alexshpunt/desktop-axi/releases/latest/download/desktop-axi.tgz
+```
+
+Run the same command to update. To install from a checkout, run `npm install && npm link`.
+
+The first command downloads the driver from its GitHub release and checks its hash. The driver is a [fork of Cua Driver](https://github.com/alexshpunt/cua).
+
+## How it works
+
+- **Windows** have short names, such as `w3`. A command also takes the name of the program or a part of the title. If two windows match, the command lists them and does nothing.
+- **Elements** have references, such as `@e5`. A reference stays with its element. It never moves to a different one: if the element is gone, the command fails.
+- **Points** are pixels of the last screenshot of the window. Use them for programs that do not name their elements, such as games.
+- **Actions** work in the background if the program permits it. Then they do not move the mouse and do not bring the window to the front. If the program refuses this way and nothing was sent, the real mouse and keyboard follow, and the answer tells so. An action with an unknown result is not repeated.
+- **Answers** also tell which windows opened or closed because of the action.
+
+A small process in the background keeps the driver and the references of one agent. It ends after 30 minutes without a command.
+
+## People and other agents
+
+- The desktop shows what an agent does: its name, and a frame at the place where it acts.
+- Three presses of Escape stop the agent. It can send nothing more until the person agrees and the agent runs `desktop-axi resume`.
+- A window belongs to the agent that acts in it first. Another agent gets an error. The window is free again after 5 minutes without an action.
+
+An agent is known by the session in its environment. `DESKTOP_AXI_SESSION` sets a different name.
+
+## Another computer
+
+`--machine HOST` uses the desktop of another Windows computer. `HOST` is a name from your SSH configuration. The login can end in WSL or in Windows itself. The first command copies the driver there.
+
+## Limits
+
+- It controls only Windows desktops.
+- Programs that run as administrator take no input from a driver without these rights.
+- A film (`record`) needs `ffmpeg`.
+
+## Development
+
+```sh
+npm install
+npm run check
+```
+
+The tests use a desktop in memory. `test/live/window.ps1` opens a window with one control of each kind, for a check on a real desktop.
+
+## License
+
+MIT. The driver has its own licenses, which are in its release.
