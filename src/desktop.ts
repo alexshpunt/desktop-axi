@@ -309,7 +309,7 @@ export class Desktop {
     if (codeOf(reply) === "human_stop") this.stop();
     if (codeOf(reply) === "window_claimed")
       throw new CommandError(
-        `Another agent uses ${label(window)}: ${reasonOf(reply)}`,
+        `${reply.data.holder ?? "Another agent"} uses ${label(window)} now. Nothing was sent.`,
         "Use a different window, or wait until that agent is done.",
         "window_claimed",
       );
@@ -630,7 +630,12 @@ export class Desktop {
 
   /** The driver reads a point in its own last picture, and every read of the window can change that one. */
   private atPoint(window: Window, ways: Way[]): Way[] {
-    for (const way of ways) way.fresh = () => this.capture(window);
+    for (const way of ways)
+      way.fresh = async () => {
+        const capture = await this.capture(window);
+        // The driver takes a path of many points only without the name of the picture.
+        return way.args.via ? {} : capture;
+      };
     return ways;
   }
 

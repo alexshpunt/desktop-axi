@@ -3,11 +3,18 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResultSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { CommandError } from "./errors.ts";
+import { WindowIdentity } from "./identity.ts";
 import { findRuntime } from "./runtime/native-runtime.ts";
 import { selectRemoteInterop } from "./runtime/remote-interop.ts";
 import { prepareRemoteRuntime } from "./runtime/remote-runtime.ts";
 import { remoteTransport } from "./runtime/remote-transport.ts";
-import { remoteCommand, SSH_OPTIONS, sshRunner } from "./runtime/runner.ts";
+import {
+  type CommandRunner,
+  localRunner,
+  remoteCommand,
+  SSH_OPTIONS,
+  sshRunner,
+} from "./runtime/runner.ts";
 import {
   ensureSessionHost,
   prepareSessionHost,
@@ -30,6 +37,8 @@ export interface Driver {
   call(name: string, args: Data, timeout?: number): Promise<Reply>;
   /** Changes when a new driver process starts: its element tokens and captures are gone then. */
   readonly generation: number;
+  /** Proof for the driver that a window is still the same one. */
+  identity?(window: { pid: number; window_id: number }): Promise<string | undefined>;
   close(): Promise<void>;
 }
 
@@ -76,6 +85,14 @@ async function liveInterop(preferred: string | undefined): Promise<string> {
   for (const file of [preferred, "/run/WSL/1_interop", "/run/WSL/2_interop"])
     if (await isSocket(file)) return file!;
   throw new CommandError("WSL cannot start Windows programs now: no interop socket is alive.");
+}
+
+/** Starts small helpers on the machine of the desktop. */
+async function helperRunner({ machine, interop }: DriverOptions): Promise<CommandRunner> {
+  if (!machine)
+    return localRunner(process.platform === "linux" ? await liveInterop(interop()) : undefined);
+  if ((await remoteTransport(machine)) === "windows") return windowsSshRunner(machine);
+  return sshRunner(machine, await selectRemoteInterop(sshRunner(machine)));
 }
 
 async function transport(options: DriverOptions): Promise<StdioClientTransport> {
@@ -135,9 +152,15 @@ export class CuaDriver implements Driver {
   private stderr = "";
 
   private readonly options: DriverOptions;
+  private readonly identities: WindowIdentity;
 
   constructor(options: DriverOptions) {
     this.options = options;
+    this.identities = new WindowIdentity(() => helperRunner(options));
+  }
+
+  identity(window: { pid: number; window_id: number }): Promise<string | undefined> {
+    return this.identities.of(window);
   }
 
   private connect(): Promise<Client> {
@@ -180,7 +203,7 @@ export class CuaDriver implements Driver {
     } catch (error) {
       if (!(error instanceof McpError) || error.code !== ErrorCode.RequestTimeout) throw error;
       // The program holds the driver, such as with a dialog that its button opened. A new driver is free.
-      void this.close();
+      void this.end();
       const text = `The program gave no answer in ${wait / 1000} s.`;
       return { text, data: { code: "no_answer" }, error: true };
     }
@@ -196,6 +219,10 @@ export class CuaDriver implements Driver {
   }
 
   async close(): Promise<void> {
+    await Promise.all([this.end(), this.identities.close()]);
+  }
+
+  private async end(): Promise<void> {
     const client = this.client;
     this.client = undefined;
     await client?.close();

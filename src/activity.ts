@@ -77,24 +77,28 @@ export class Activity {
     await this.begin();
     const id = ++this.next;
     const { generation } = this;
+    const drawn = this.draw(id, { label: label.slice(0, 200), place, rect, point });
+    return (result) =>
+      void drawn.then(() => this.send({ operation: "mark_end", generation, id, result }));
+  }
+
+  private async draw(id: number, { label, place, rect, point }: Mark): Promise<void> {
+    const { generation } = this;
+    const { pid, window_id, title, bounds } = place ?? {};
+    const identity = place && (await this.driver.identity?.(place));
+    // Without its window the mark would lie above other windows.
+    if (place && !identity) return;
     const mark = {
       kind: "act",
-      label: label.slice(0, 200),
-      ...(place
-        ? {
-            window: {
-              pid: place.pid,
-              window_id: place.window_id,
-              identity: `${place.pid}:${place.window_id}`,
-            },
-            window_name: place.title.slice(0, 80) || "window",
-            window_rect: place.bounds,
-          }
-        : {}),
-      ...(rect ? { rect } : {}),
-      ...(point ? { point, ripple: true } : {}),
+      label,
+      ...(place && {
+        window: { pid, window_id, identity },
+        window_name: title?.slice(0, 80) || "window",
+        window_rect: bounds,
+      }),
+      ...(rect && { rect }),
+      ...(point && { point, ripple: true }),
     };
-    void this.send({ operation: "mark_start", generation, id, mark });
-    return (result) => void this.send({ operation: "mark_end", generation, id, result });
+    await this.send({ operation: "mark_start", generation, id, mark });
   }
 }
