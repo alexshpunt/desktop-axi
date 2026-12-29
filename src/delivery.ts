@@ -5,6 +5,8 @@ import { CommandError } from "./errors.ts";
 export interface Way {
   tool: string;
   args: Data;
+  /** Arguments that are good for one call only. */
+  fresh?: () => Promise<Data>;
   /** The person sees this way: the window comes to the front, and a click uses the real pointer. */
   real?: boolean;
 }
@@ -14,6 +16,8 @@ export interface Delivery {
   reply: Reply;
   /** False when Windows only took the message, and the program can ignore it. */
   confirmed: boolean;
+  /** The program took the action and did not come back from it, such as a button that shows a dialog. */
+  busy: boolean;
   /** An error came after input could have been sent. */
   uncertain: boolean;
 }
@@ -31,8 +35,11 @@ const REFUSED = new Set([
   "input_busy",
   "window_claimed",
   "human_stop",
+  "window_minimized",
   "pointer_target_occluded",
 ]);
+
+const NOTHING = /nothing was (changed|sent)/i;
 
 /** Only here another way can help. */
 const NEXT_WAY = new Set([
@@ -41,26 +48,41 @@ const NEXT_WAY = new Set([
   "semantic_pattern_unsupported",
 ]);
 
+/** A program that needs longer for an action is busy with it. */
+const ANSWER_MS = 4000;
+
 export function codeOf(reply: Reply): string | undefined {
   const refusal = reply.data.refusal as Data | undefined;
   const code = reply.data.code ?? refusal?.code;
   if (typeof code === "string") return code;
-  return /\b(human_stop|window_claimed|input_busy|stale_element_token|background_unavailable|pointer_target_occluded)\b/.exec(
+  return /\b(human_stop|window_claimed|input_busy|stale_element_token|background_unavailable|window_minimized|foreground_lost|pointer_target_occluded)\b/.exec(
     reply.text,
   )?.[1];
 }
 
 export function isRefusal(reply: Reply): boolean {
   const { status, effect } = reply.data;
-  return status === "refused" || effect === "refused" || REFUSED.has(codeOf(reply) ?? "");
+  return (
+    status === "refused" ||
+    effect === "refused" ||
+    REFUSED.has(codeOf(reply) ?? "") ||
+    NOTHING.test(reply.text)
+  );
 }
 
 /** The reason of the driver, without its advice for callers of its own interface. */
 export function reasonOf(reply: Reply): string {
-  const { message } = reply.data;
-  const text = typeof message === "string" ? message : reply.text;
-  const line = text.replace(/^[✅❌⚠️\s]+/u, "").split("\n")[0] ?? "";
-  return line.slice(0, 300) || codeOf(reply) || "The driver gave no reason.";
+  const refusal = reply.data.refusal as Data | undefined;
+  const text =
+    [reply.data.detail, reply.data.message, refusal?.message, reply.text].find(
+      (part): part is string => typeof part === "string" && part !== "",
+    ) ?? "";
+  const line = text.split("\n")[0]!.replace(/^[^\p{L}\p{N}"'(]+|^set_value: /gu, "");
+  return (
+    line.replace(/; nothing was changed\./i, ".").slice(0, 500) ||
+    codeOf(reply) ||
+    "The driver gave no reason."
+  );
 }
 
 function refusalError(reply: Reply): CommandError {
@@ -69,6 +91,12 @@ function refusalError(reply: Reply): CommandError {
     return new CommandError(
       `Another agent uses this window: ${reasonOf(reply)}`,
       "Use a different window, or wait until that agent is done.",
+      code,
+    );
+  if (code === "window_minimized")
+    return new CommandError(
+      "The window is minimized, and it takes no keys and clicks so. Nothing was sent.",
+      "desktop-axi restore WINDOW",
       code,
     );
   if (code === "input_busy")
@@ -87,7 +115,11 @@ function refusalError(reply: Reply): CommandError {
  */
 export async function deliver(driver: Driver, ways: Way[]): Promise<Delivery> {
   for (const [index, way] of ways.entries()) {
-    const reply = await driver.call(way.tool, way.args);
+    const accessibility = way.tool === "semantic_action" || way.args.uia_only === true;
+    const args = { ...way.args, ...(await way.fresh?.()) };
+    const reply = await driver.call(way.tool, args, accessibility ? ANSWER_MS : undefined);
+    if (accessibility && codeOf(reply) === "no_answer")
+      return { way, reply, confirmed: true, uncertain: false, busy: true };
     if (isRefusal(reply)) {
       if (index < ways.length - 1 && NEXT_WAY.has(codeOf(reply) ?? "")) continue;
       throw refusalError(reply);
@@ -95,12 +127,11 @@ export async function deliver(driver: Driver, ways: Way[]): Promise<Delivery> {
     const { status, effect, route } = reply.data;
     const uncertain =
       reply.error || [status, effect].some((value) => value === "unknown" || value === "partial");
-    const accessibility = way.tool === "semantic_action" || way.args.uia_only === true;
     const confirmed =
       !uncertain &&
       effect !== "suspected_noop" &&
       (way.real === true || accessibility || route === "accessibility" || effect === "confirmed");
-    return { way, reply, confirmed, uncertain };
+    return { way, reply, confirmed, uncertain, busy: false };
   }
   throw new CommandError("No way to send this action.");
 }

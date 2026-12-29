@@ -40,7 +40,7 @@ export async function serve(owner: string, version: string): Promise<void> {
     const key = machine ?? "";
     let seat = seats.get(key);
     if (!seat) {
-      const memory = saved[key] ?? { windows: 0, references: 0, stopped: false };
+      const memory = saved[key] ?? { windows: 0, references: 0, names: {}, stopped: false };
       memories.set(key, memory);
       seat = {
         desktop: new Desktop(new CuaDriver(optionsFor(machine)), memory, owner),

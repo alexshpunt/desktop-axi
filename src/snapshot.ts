@@ -48,9 +48,15 @@ const clip = (text: string, length: number) =>
 
 /** What stays the same when Windows builds the tree again. */
 function keyOf(element: Element, byIndex: Map<number, Element>): string {
-  const parts: string[] = [];
-  for (let at: Element | undefined = element; at; at = byIndex.get(at.parent_index ?? -1))
-    parts.push(`${at.role}|${at.automation_id ?? ""}|${nameOf(at)}`);
+  let at = byIndex.get(element.parent_index ?? -1);
+  if (!at) return element.role ?? "";
+  const parts = [`${element.role}|${element.automation_id ?? ""}|${nameOf(element)}`];
+  while (at) {
+    const parent = byIndex.get(at.parent_index ?? -1);
+    // The title of a window changes with its document, so the window itself is no part of the key.
+    if (parent) parts.push(`${at.role}|${at.automation_id || nameOf(at)}`);
+    at = parent;
+  }
   return parts.join(">");
 }
 
@@ -107,6 +113,24 @@ export function visibleRows(elements: Element[], options: RenderOptions) {
     cut: Math.max(0, rows.length - options.limit),
     hidden,
   };
+}
+
+/** The elements with a text, and what they stand in. */
+export function matching(elements: Element[], text: string): Element[] {
+  const wanted = text.toLowerCase();
+  const byIndex = new Map(elements.map((element) => [element.element_index, element]));
+  const kept = new Set<number>();
+  for (const element of elements) {
+    const texts = [nameOf(element), element.label, element.value, element.automation_id];
+    if (!texts.some((part) => part?.toLowerCase().includes(wanted))) continue;
+    for (
+      let at: Element | undefined = element;
+      at && !kept.has(at.element_index);
+      at = byIndex.get(at.parent_index ?? -1)
+    )
+      kept.add(at.element_index);
+  }
+  return elements.filter((element) => kept.has(element.element_index));
 }
 
 /** One row, such as `- button "Save" [ref=e5] disabled`. */

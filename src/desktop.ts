@@ -6,6 +6,7 @@ import { CommandError } from "./errors.ts";
 import { chordOf } from "./keys.ts";
 import {
   elementsOf,
+  matching,
   nameOf,
   renderRow,
   roleOf,
@@ -25,6 +26,8 @@ interface Reference {
   window: string;
   element: Element;
   key?: string;
+  /** The driver process that made the token of the element. */
+  generation: number;
 }
 
 /** The last screenshot of a window. A point of the agent is a pixel in it. */
@@ -39,6 +42,8 @@ interface Shot {
 export interface Memory {
   windows: number;
   references: number;
+  /** The short name of each open window, by process and window number. */
+  names: Record<string, string>;
   stopped: boolean;
 }
 
@@ -59,19 +64,49 @@ export type Target = { reference: string } | { window: string; point?: Point };
 /** Models get a picture of this size without a second change of its size. */
 const LONG_EDGE = 1280;
 const CLAIM_IDLE_MS = 5 * 60_000;
-const SYSTEM = new Set(["program manager", "windows input experience"]);
+/** Windows without a frame that cover the screen and hold nothing to use. */
+const SYSTEM = new Set(["program manager", "windows input experience", "nvidia geforce overlay"]);
 
 const quote = (text: string) => `"${text.length > 60 ? `${text.slice(0, 60)}…` : text}"`;
 const label = (window: Window) => `${window.name} ${quote(window.title || window.app)}`;
 const elementLabel = (element: Element) =>
   [roleOf(element), nameOf(element) && quote(nameOf(element))].filter(Boolean).join(" ");
 
+const gone = (reference: string) =>
+  new CommandError(
+    `@${reference.replace(/^@/, "")} is gone or was never there.`,
+    "Get new references: desktop-axi snapshot WINDOW",
+    "stale_reference",
+  );
+
+/** The name of a menu item without its shortcut and its dots. */
+const menuName = (text: string) =>
+  text
+    .replace(/\t.*$|\.{3}$|…$|&/g, "")
+    .trim()
+    .toLowerCase();
+
+/** Windows lists a store app twice: its content, and a frame of the system around it. The frame is the real window. */
+function withoutTwins(windows: Window[]): Window[] {
+  const frames = new Map(
+    windows
+      .filter((window) => window.app === "ApplicationFrameHost")
+      .map((window) => [window.title, window]),
+  );
+  return windows.filter((window) => {
+    const frame = frames.get(window.title);
+    if (!frame || frame === window || window.app === "ApplicationFrameHost") return true;
+    frame.app = window.app;
+    frame.front ||= window.front;
+    return false;
+  });
+}
+
 export class Desktop {
   private readonly driver: Driver;
   private readonly memory: Memory;
   private readonly owner: string;
   private readonly activity: Activity;
-  private readonly names = new Map<string, string>();
   private windows = new Map<string, Window>();
   private references = new Map<string, Reference>();
   private readonly shots = new Map<string, Shot>();
@@ -85,12 +120,10 @@ export class Desktop {
     this.activity = new Activity(driver, owner);
   }
 
-  /** A new driver process has no element tokens, pictures and claims of the old one. */
+  /** A new driver process does not know the claims and marks of the old one. */
   private checkDriver(): void {
     if (this.generation === this.driver.generation) return;
     this.generation = this.driver.generation;
-    this.references.clear();
-    this.shots.clear();
     this.claims.clear();
     this.activity.reset();
   }
@@ -129,6 +162,7 @@ export class Desktop {
     const data = await this.read("list_windows", {});
     const raw = (data.windows ?? []) as Data[];
     const windows: Window[] = [];
+    const names: Memory["names"] = {};
     let top: { window: Window; z: number } | undefined;
     for (const item of raw) {
       const title = String(item.title ?? "").trim();
@@ -140,8 +174,8 @@ export class Desktop {
       const pid = Number(item.pid);
       const window_id = Number(item.window_id);
       const key = `${pid}:${window_id}`;
-      let name = this.names.get(key);
-      if (!name) this.names.set(key, (name = `w${++this.memory.windows}`));
+      const name = this.memory.names[key] ?? `w${++this.memory.windows}`;
+      names[key] = name;
       const app = String(item.app_name ?? "").replace(/\.exe$/i, "");
       const window = { name, pid, window_id, title, app, bounds, minimized, front: false };
       windows.push(window);
@@ -149,8 +183,10 @@ export class Desktop {
       if (!minimized && z > (top?.z ?? -1)) top = { window, z };
     }
     if (top) top.window.front = true;
-    this.windows = new Map(windows.map((window) => [window.name, window]));
-    return windows;
+    this.memory.names = names;
+    const shown = withoutTwins(windows);
+    this.windows = new Map(shown.map((window) => [window.name, window]));
+    return shown;
   }
 
   private static list(windows: Iterable<Window>): string {
@@ -320,7 +356,12 @@ export class Desktop {
       const key = keys.get(element.element_index);
       const reference = (key && old.get(key)) || `e${++this.memory.references}`;
       names.set(element.element_index, reference);
-      this.references.set(reference, { window: window.name, element, ...(key ? { key } : {}) });
+      this.references.set(reference, {
+        window: window.name,
+        element,
+        generation: this.generation,
+        ...(key ? { key } : {}),
+      });
     }
     return names;
   }
@@ -331,25 +372,40 @@ export class Desktop {
   ): Promise<Result> {
     const window = await this.window(query);
     const limit = options.limit ?? 300;
-    const { elements, data } = await this.elements(window, {
+    const { find } = options;
+    let { elements, data } = await this.elements(window, {
       max_elements: Math.max(1500, limit * 3),
-      ...(options.find ? { query: options.find } : {}),
     });
-    const { rows, cut, hidden } = visibleRows(elements, { ...options, limit });
+    // In a very large window the driver itself has to search.
+    if (find && data.truncated === true && !matching(elements, find).length)
+      ({ elements, data } = await this.elements(window, { query: find, max_elements: 1500 }));
+    const found = find ? matching(elements, find) : elements;
+    const { rows, cut, hidden } = visibleRows(found, { ...options, limit });
     const names = this.remember(window, elements);
     const lines = [`${label(window)} ${window.app}${window.minimized ? " minimized" : ""}`];
     for (const row of rows) lines.push(renderRow(row, names.get(row.element.element_index)!));
-    if (!rows.length)
+    // Windows gives up on a program that does not answer, and then names no element at all.
+    const busy = !elements.length && data.truncated === true;
+    const others = [...this.windows.values()].filter(
+      (other) => other !== window && other.pid === window.pid,
+    );
+    if (busy)
+      lines.push(
+        [
+          "The program does not answer now.",
+          ...others.map((other) => `It also has ${label(other)}`),
+        ].join("\n"),
+      );
+    else if (!rows.length)
       lines.push(
         options.find
           ? `No element contains ${quote(options.find)}.`
           : `This window names no elements. For a picture: desktop-axi screenshot ${window.name} FILE.png`,
       );
     if (cut) lines.push(`${cut} more elements. Use --limit ${rows.length + cut}, or --find TEXT.`);
-    else if (data.truncated === true)
+    else if (data.truncated === true && !busy)
       lines.push(`There are more elements. Use --limit ${limit * 2}, or --find TEXT.`);
-    if (hidden)
-      lines.push(`${hidden} elements are outside the visible part. Use --all to see them.`);
+    if (hidden) lines.push(`Outside the visible part: ${hidden} more. Use --all to see them.`);
     return {
       text: lines.join("\n"),
       data: {
@@ -370,9 +426,24 @@ export class Desktop {
 
   /** The complete text of an element. The rows of a snapshot are short. */
   async text(reference: string): Promise<Result> {
-    const { element } = await this.reference(reference);
+    const { element } = await this.again(reference);
     const text = element.is_password ? "" : (element.value ?? nameOf(element));
     return { text, data: { text } };
+  }
+
+  /** Reads an element again, as it is now. */
+  private async again(reference: string): Promise<{ element: Element }> {
+    const { window, element: old, key } = await this.reference(reference);
+    // Its own session, so the references of the last snapshot stay good.
+    const { elements } = await this.elements(window, { max_elements: 1500, session: "wait" });
+    const keys = uniqueKeys(elements);
+    const element = elements.find((item) =>
+      key
+        ? keys.get(item.element_index) === key
+        : item.element_index === old.element_index && nameOf(item) === nameOf(old),
+    );
+    if (!element) throw gone(reference);
+    return { element };
   }
 
   async screenshot(query: string, full: boolean): Promise<Result & { image: Buffer }> {
@@ -408,7 +479,9 @@ export class Desktop {
     if (this.memory.stopped) throw this.stopError();
   }
 
-  private async reference(name: string): Promise<{ window: Window; element: Element }> {
+  private async reference(
+    name: string,
+  ): Promise<{ window: Window; element: Element; key?: string }> {
     const reference = name.replace(/^@/, "");
     await this.refresh();
     const entry = this.references.get(reference);
@@ -419,13 +492,13 @@ export class Desktop {
         "To see the windows: desktop-axi",
         "stale_reference",
       );
-    if (!entry || !window)
-      throw new CommandError(
-        `@${reference} is gone or was never there.`,
-        "Get new references: desktop-axi snapshot WINDOW",
-        "stale_reference",
-      );
-    return { window, element: entry.element };
+    if (!entry || !window) throw gone(reference);
+    if (entry.generation === this.generation) return { ...entry, window };
+    // The token belongs to a driver that is gone. The element gets a new one if it is surely the same.
+    this.remember(window, (await this.elements(window, { max_elements: 1500 })).elements);
+    const renewed = this.references.get(reference);
+    if (!renewed) throw gone(reference);
+    return { ...renewed, window };
   }
 
   private async resolve(target: Target) {
@@ -470,14 +543,14 @@ export class Desktop {
   }
 
   /** Some tools of the driver need a picture that was made now. It has the size of the last screenshot. */
-  private async capture({ pid, window_id }: Window): Promise<string> {
+  private async capture({ pid, window_id }: Window): Promise<Data> {
     const data = await this.read("get_window_state", {
       pid,
       window_id,
       include_accessibility_tree: false,
       max_image_dimension: LONG_EDGE,
     });
-    return String(data.capture_id);
+    return { capture_id: data.capture_id };
   }
 
   /** Sends one action and tells in one line what happened. */
@@ -514,15 +587,18 @@ export class Desktop {
         : error;
     }
     if (codeOf(delivery.reply) === "human_stop") this.stop();
-    end(delivery.uncertain ? "unknown" : "done");
+    const changes = await this.changes(before, window);
+    // Input that opens a dialog or closes the window takes away the place where the driver looks for its effect.
+    const uncertain =
+      delivery.uncertain && !(/foreground_lost/.test(delivery.reply.text) && changes.length);
+    end(uncertain ? "unknown" : "done");
     const where =
       "real" in delivery.way && delivery.way.real ? ", with the real mouse and keyboard" : "";
     const lines = [`${done} in ${label(window)}${where}`];
-    if (delivery.uncertain)
+    if (uncertain)
       lines[0] = `Not sure if this worked: ${done} in ${label(window)}. ${reasonOf(delivery.reply)} Look at the window before you repeat it.`;
-    else if (!delivery.confirmed)
-      lines[0] += ". The program did not confirm it. If nothing changed, repeat with --real";
-    const changes = await this.changes(before, window);
+    else if (delivery.busy) lines[0] += ". The program is still busy with it";
+    else if (!delivery.confirmed && !changes.length) lines[0] += ". If nothing changed, add --real";
     return {
       text: [...lines, ...changes].join("\n"),
       data: {
@@ -550,6 +626,12 @@ export class Desktop {
       if (lines.length) return lines;
     }
     return [];
+  }
+
+  /** The driver reads a point in its own last picture, and every read of the window can change that one. */
+  private atPoint(window: Window, ways: Way[]): Way[] {
+    for (const way of ways) way.fresh = () => this.capture(window);
+    return ways;
   }
 
   private static ways(tools: { quiet?: Way[]; tool: string; args: Data }, real: boolean): Way[] {
@@ -601,51 +683,63 @@ export class Desktop {
         ? [{ tool: "click", args: { ...args, uia_only: true, delivery_mode: "background" } }]
         : [];
     const what = element ? elementLabel(element) : `${point!.x},${point!.y}`;
-    return this.act(window, `${verb} ${what}`, Desktop.ways({ quiet, tool: "click", args }, real), {
+    const ways = Desktop.ways({ quiet, tool: "click", args }, real);
+    return this.act(window, `${verb} ${what}`, point ? this.atPoint(window, ways) : ways, {
       element,
       point,
     });
   }
 
+  /** The same text twice does no harm, so here every way can follow after every other one, until the field has the text. */
   async fill(reference: string, value: string, real = false): Promise<Result> {
-    const { window, element } = await this.reference(reference);
     this.guard();
+    const { window, element } = await this.reference(reference);
     const { pid, window_id } = window;
     const args = { pid, window_id, element_token: element.element_token, value };
     const done = `filled ${elementLabel(element)}`;
-    const ways: Way[] = [
+    const quiet: Way[] = [
       { tool: "semantic_action", args: { ...args, operation: "set_value" } },
       { tool: "set_value", args: { ...args, delivery_mode: "background" } },
     ];
-    if (!real)
-      try {
-        return await this.act(window, done, ways, { element });
-      } catch (error) {
+    let result: Result | undefined;
+    for (const way of real ? [] : quiet) {
+      result = await this.act(window, done, [way], { element }).catch((error: unknown) => {
         const code = error instanceof CommandError ? error.code : undefined;
-        if (code !== "background_unavailable" && code !== "semantic_pattern_unsupported")
-          throw error;
-      }
+        if (code && !["human_stop", "window_claimed", "stale_reference"].includes(code))
+          return undefined;
+        throw error;
+      });
+      if (result && (await this.holds(reference, value)) !== false) return result;
+    }
     // The way of a person: click, select all, type.
     await this.click({ reference }, { real: true });
     await this.press({ reference }, "Control+a", true);
-    return this.act(
+    const keys = { pid, window_id, delivery_mode: "foreground" };
+    result = await this.act(
       window,
       done,
       [
         value
-          ? {
-              tool: "type_text",
-              args: { pid, window_id, text: value, delivery_mode: "foreground" },
-              real: true,
-            }
-          : {
-              tool: "press_key",
-              args: { pid, window_id, key: "delete", delivery_mode: "foreground" },
-              real: true,
-            },
+          ? { tool: "type_text", args: { ...keys, text: value }, real: true }
+          : { tool: "press_key", args: { ...keys, key: "delete" }, real: true },
       ],
       { element },
     );
+    if ((await this.holds(reference, value)) === false)
+      throw new CommandError(
+        `${elementLabel(element)} did not take the text. It holds ${quote((await this.text(reference)).text)}`,
+        undefined,
+        "not_filled",
+      );
+    return result;
+  }
+
+  /** Tells if a field has this text, or nothing if the program does not show it. */
+  private async holds(reference: string, value: string): Promise<boolean | undefined> {
+    const { element } = await this.again(reference).catch(() => ({ element: undefined }));
+    if (!element || element.is_password || element.value === undefined) return undefined;
+    const plain = (text: string) => text.replace(/\r\n?/g, "\n").trimEnd();
+    return plain(element.value) === plain(value);
   }
 
   async type(target: Target, text: string, real = false): Promise<Result> {
@@ -748,9 +842,9 @@ export class Desktop {
       ...point,
       unit: "wheel_detents",
       [axis]: sign,
-      capture_id: await this.capture(window),
     };
-    return this.act(window, done, Desktop.ways({ tool: "scroll_at", args }, real), { point });
+    const ways = this.atPoint(window, Desktop.ways({ tool: "scroll_at", args }, real));
+    return this.act(window, done, ways, { point });
   }
 
   async drag(
@@ -780,7 +874,10 @@ export class Desktop {
     return this.act(
       window,
       done,
-      Desktop.ways({ tool: "drag", args }, options.real === true || via.length > 0),
+      this.atPoint(
+        window,
+        Desktop.ways({ tool: "drag", args }, options.real === true || via.length > 0),
+      ),
       { point: from },
     );
   }
@@ -794,7 +891,7 @@ export class Desktop {
       window_id,
       ...(element
         ? { element_token: element.element_token }
-        : { ...point, capture_id: await this.capture(window) }),
+        : { ...point, ...(await this.capture(window)) }),
     };
     const what = element ? elementLabel(element) : `${point!.x},${point!.y}`;
     return this.act(
@@ -809,9 +906,43 @@ export class Desktop {
     this.guard();
     const window = await this.window(query);
     const { pid, window_id } = window;
-    return this.act(window, `chose ${path.join(" > ")}`, [
-      { tool: "invoke_menu", args: { pid, window_id, path } },
-    ]);
+    const done = `chose ${path.join(" > ")}`;
+    try {
+      return await this.act(window, done, [
+        { tool: "invoke_menu", args: { pid, window_id, path } },
+      ]);
+    } catch (error) {
+      // Newer programs draw their menus themselves. Then an agent has to go through them as a person does.
+      if (!(error instanceof CommandError) || !/segment \d+ was not found/.test(error.message))
+        throw error;
+    }
+    let result: Result | undefined;
+    for (const [index, name] of path.entries()) {
+      const item = await this.menuItem(window, name);
+      if ("names" in item) {
+        if (index) await this.press({ window: window.name }, "Escape").catch(() => undefined);
+        throw new CommandError(
+          `There is no ${quote(name)} in ${index ? quote(path[index - 1]!) : `the menu of ${label(window)}`}. There is: ${item.names.join(", ") || "nothing"}`,
+        );
+      }
+      result = await this.click(item);
+    }
+    return { ...result!, text: result!.text.replace(/^clicked menuitem "[^"]*"/, done) };
+  }
+
+  private async menuItem(
+    window: Window,
+    name: string,
+  ): Promise<{ reference: string } | { names: string[] }> {
+    for (let attempt = 0; ; attempt++) {
+      const { elements } = await this.elements(window, { max_elements: 1500 });
+      const references = this.remember(window, elements);
+      const items = elements.filter((element) => /^menuitem|menubutton$/.test(roleOf(element)));
+      const item = items.findLast((element) => menuName(nameOf(element)) === menuName(name));
+      if (item) return { reference: references.get(item.element_index)! };
+      if (attempt === 4) return { names: items.map(nameOf).filter(Boolean) };
+      await delay(150);
+    }
   }
 
   /** Moves, sizes, shows or closes a window. */
@@ -831,48 +962,114 @@ export class Desktop {
     };
     const done = names[operation]!;
     if (operation === "close") return this.close(window);
-    const status = await this.read("get_window_status", { pid, window_id });
-    const restore = operation === "restore" || (operation === "focus" && window.minimized);
-    const reply = restore
-      ? await this.driver.call("restore_window", { pid, window_id, state_id: status.state_id })
-      : await this.driver.call("manage_window", {
-          pid,
-          window_id,
-          state_id: (await this.read("get_window_control_state", { pid, window_id })).state_id,
-          operation,
-          ...bounds,
-          ...(Object.keys(bounds).length ? { unit: "windows_desktop_pixels" } : {}),
-        });
-    if (codeOf(reply) === "human_stop") this.stop();
-    if (reply.error)
+    const change = async (what: string, to: Data = {}) => {
+      const reply =
+        what === "restore" && window.minimized
+          ? await this.driver.call("restore_window", {
+              pid,
+              window_id,
+              state_id: (await this.read("get_window_status", { pid, window_id })).state_id,
+            })
+          : await this.driver.call("manage_window", {
+              pid,
+              window_id,
+              state_id: (await this.read("get_window_control_state", { pid, window_id })).state_id,
+              operation: what,
+              ...to,
+              ...(Object.keys(to).length ? { unit: "windows_desktop_pixels" } : {}),
+            });
+      if (codeOf(reply) === "human_stop") this.stop();
+      return reply;
+    };
+    if (operation === "restore" && !window.minimized) {
+      const text = (await this.unmaximize(window)) ? "restored" : "nothing to restore:";
+      return { text: `${text} ${label(window)}`, data: { window } };
+    }
+    let reply = await change(
+      operation === "focus" && window.minimized ? "restore" : operation,
+      bounds,
+    );
+    // A maximized window has no place and size of its own.
+    if (codeOf(reply) === "window_not_normal" && (await this.unmaximize(window)))
+      reply = await change(operation, bounds);
+    await this.refresh();
+    const now = this.windows.get(window.name);
+    // Windows rounds the invisible edges of a window, so it can stand a few pixels beside the wanted place.
+    const there =
+      !!now &&
+      Object.keys(bounds).length > 0 &&
+      Object.entries(bounds).every(
+        ([side, wanted]) =>
+          Math.abs(now.bounds[side as keyof Window["bounds"]] - Number(wanted)) <= 12,
+      );
+    if (reply.error && !there)
       throw new CommandError(
         `${label(window)} was not ${done}: ${reasonOf(reply)}`,
         undefined,
         codeOf(reply),
       );
-    await this.refresh();
-    const now = this.windows.get(window.name);
     return { text: `${done} ${label(window)}`, data: { window: now ?? window } };
+  }
+
+  private async unmaximize(window: Window): Promise<boolean> {
+    const { pid, window_id } = window;
+    const maximized = async () => {
+      const data = await this.read("get_window_control_state", { pid, window_id });
+      return (data.state as Data | undefined)?.maximized === true;
+    };
+    if (!(await maximized())) return false;
+    const quiet = await this.titleButton(window, -2);
+    const args = { pid, window_id, keys: ["win", "down"] };
+    await deliver(this.driver, Desktop.ways({ quiet, tool: "hotkey", args }, false));
+    for (let waited = 0; waited < 1000; waited += 100) {
+      await delay(100);
+      if (!(await maximized())) return true;
+    }
+    return false;
+  }
+
+  /** A button of the title bar, counted from the end: the last one closes, the one before it restores. Names have a language. */
+  private async titleButton(window: Window, place: -1 | -2): Promise<Way[]> {
+    const { pid, window_id } = window;
+    const session = "wait";
+    const { elements } = await this.elements(window, { max_elements: 1500, session });
+    const bars = new Set(
+      elements
+        .filter((element) => roleOf(element) === "titlebar")
+        .map((element) => element.element_index),
+    );
+    const button = elements
+      .filter((element) => bars.has(element.parent_index ?? -1) && roleOf(element) === "button")
+      .at(place);
+    if (!button) return [];
+    const args = { pid, window_id, element_token: button.element_token, session };
+    return [{ tool: "click", args: { ...args, uia_only: true, delivery_mode: "background" } }];
   }
 
   private async close(window: Window): Promise<Result> {
     const { pid, window_id } = window;
     const before = new Set(this.windows.keys());
-    await deliver(
-      this.driver,
-      Desktop.ways({ tool: "hotkey", args: { pid, window_id, keys: ["alt", "f4"] } }, false),
-    );
-    for (let waited = 0; waited < 3000; waited += 200) {
-      await delay(200);
-      const windows = await this.refresh();
-      if (!this.windows.has(window.name))
-        return { text: `closed ${label(window)}`, data: { closed: true } };
-      const opened = windows.filter((item) => !before.has(item.name) && item.pid === pid);
-      if (opened.length)
-        return {
-          text: `${label(window)} asks something first.\n${opened.map((item) => `Opened ${label(item)}`).join("\n")}`,
-          data: { closed: false, opened },
-        };
+    const args = { pid, window_id, keys: ["alt", "f4"] };
+    const button = await this.titleButton(window, -1);
+    // Some programs take keys only from the real keyboard.
+    for (const real of button.length ? [false] : [false, true]) {
+      const ways = Desktop.ways({ quiet: button, tool: "hotkey", args }, real);
+      await deliver(this.driver, ways).catch((error: unknown) => {
+        if (error instanceof CommandError && error.code === "human_stop") this.stop();
+        if (real) throw error;
+      });
+      for (let waited = 0; waited < 1500; waited += 150) {
+        await delay(150);
+        const windows = await this.refresh();
+        if (!this.windows.has(window.name))
+          return { text: `closed ${label(window)}`, data: { closed: true } };
+        const opened = windows.filter((item) => !before.has(item.name) && item.pid === pid);
+        if (opened.length)
+          return {
+            text: `${label(window)} asks something first.\n${opened.map((item) => `Opened ${label(item)}`).join("\n")}`,
+            data: { closed: false, opened },
+          };
+      }
     }
     return {
       text: `${label(window)} is still open. It possibly asks something: desktop-axi snapshot ${window.name}`,

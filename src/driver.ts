@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { CommandError } from "./errors.ts";
 import { findRuntime } from "./runtime/native-runtime.ts";
 import { selectRemoteInterop } from "./runtime/remote-interop.ts";
@@ -27,7 +27,7 @@ export interface Reply {
 
 /** What the desktop needs from a driver. Tests give their own. */
 export interface Driver {
-  call(name: string, args: Data): Promise<Reply>;
+  call(name: string, args: Data, timeout?: number): Promise<Reply>;
   /** Changes when a new driver process starts: its element tokens and captures are gone then. */
   readonly generation: number;
   close(): Promise<void>;
@@ -171,11 +171,19 @@ export class CuaDriver implements Driver {
     return client;
   }
 
-  async call(name: string, args: Data): Promise<Reply> {
+  async call(name: string, args: Data, timeout?: number): Promise<Reply> {
     const client = await this.connect();
-    const raw = await client.callTool({ name, arguments: args }, undefined, {
-      timeout: name === "launch_app" ? 90_000 : 30_000,
-    });
+    const wait = timeout ?? (name === "launch_app" ? 90_000 : 30_000);
+    let raw;
+    try {
+      raw = await client.callTool({ name, arguments: args }, undefined, { timeout: wait });
+    } catch (error) {
+      if (!(error instanceof McpError) || error.code !== ErrorCode.RequestTimeout) throw error;
+      // The program holds the driver, such as with a dialog that its button opened. A new driver is free.
+      void this.close();
+      const text = `The program gave no answer in ${wait / 1000} s.`;
+      return { text, data: { code: "no_answer" }, error: true };
+    }
     const result = CallToolResultSchema.parse(raw);
     const text = result.content.flatMap((block) => (block.type === "text" ? [block.text] : []));
     const image = result.content.find((block) => block.type === "image");
