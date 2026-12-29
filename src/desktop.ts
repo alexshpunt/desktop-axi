@@ -10,6 +10,7 @@ import {
   nameOf,
   renderRow,
   roleOf,
+  isPageMissing,
   uniqueKeys,
   visibleRows,
   type Element,
@@ -375,9 +376,12 @@ export class Desktop {
     const window = await this.window(query);
     const limit = options.limit ?? 300;
     const { find } = options;
-    let { elements, data } = await this.elements(window, {
-      max_elements: Math.max(1500, limit * 3),
-    });
+    const read = () => this.elements(window, { max_elements: Math.max(1500, limit * 3) });
+    let { elements, data } = await read();
+    for (let waited = 0; waited < 3000 && isPageMissing(elements); waited += 300) {
+      await delay(300);
+      ({ elements, data } = await read());
+    }
     // In a very large window the driver itself has to search.
     if (find && data.truncated === true && !matching(elements, find).length)
       ({ elements, data } = await this.elements(window, { query: find, max_elements: 1500 }));

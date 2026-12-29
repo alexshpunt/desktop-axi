@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Desktop, type Memory } from "../src/desktop.ts";
+import { CommandError } from "../src/errors.ts";
+import { FakeDriver, refused, type FakeWindow } from "./fake-driver.ts";
+
+const memory = (): Memory => ({ windows: 0, references: 0, names: {}, stopped: false });
+const desktopOf = (driver: FakeDriver, own = memory()) => new Desktop(driver, own, "Agent a");
+const fails = (code: string) => (error: unknown) =>
+  error instanceof CommandError && error.code === code;
+
+const form = (): FakeWindow => ({
+  pid: 10,
+  window_id: 100,
+  title: "Order",
+  app_name: "shop.exe",
+  elements: [
+    { role: "Window", name: "Order" },
+    { role: "Edit", name: "Name", value: "", parent_index: 0, automation_id: "name" },
+    { role: "Button", name: "Save", parent_index: 0 },
+    { role: "Button", name: "Row", parent_index: 0 },
+    { role: "Button", name: "Row", parent_index: 0 },
+    { role: "List", name: "Colors", parent_index: 0 },
+    { role: "ListItem", name: "Red", parent_index: 5 },
+    { role: "ListItem", name: "Blue", parent_index: 5 },
+  ],
+});
+
+/** The reference that a snapshot gives to an element. */
+async function referenceTo(desktop: Desktop, name: string, window = "shop"): Promise<string> {
+  const { data } = await desktop.snapshot(window);
+  const elements = data.elements as { ref: string; name: string }[];
+  return elements.find((element) => element.name === name)!.ref;
+}
+
+test("a window is found by its short name, its program and a part of its title", async () => {
+  const other = { pid: 11, window_id: 110, title: "Order history", app_name: "browser.exe" };
+  const desktop = desktopOf(new FakeDriver(form(), other));
+  await desktop.list();
+  for (const query of ["w1", "shop", "shop.exe", "order", "ORDER"])
+    assert.equal((await desktop.window(query)).window_id, 100, query);
+  assert.equal((await desktop.window("history")).window_id, 110);
+  await assert.rejects(desktop.window("ord"), fails("ambiguous_window"));
+  await assert.rejects(desktop.window("editor"), fails("no_window"));
+});
+
+test("a short name stays with its window and never goes to a different one", async () => {
+  const driver = new FakeDriver(form());
+  const own = memory();
+  await desktopOf(driver, own).list();
+  driver.windows = [{ ...form(), pid: 12, window_id: 120 }, form()];
+  const desktop = desktopOf(driver, own);
+  assert.equal((await desktop.window("w1")).window_id, 100);
+  assert.equal((await desktop.window("w2")).window_id, 120);
+  driver.windows = [];
+  await assert.rejects(desktop.window("w1"), fails("no_window"));
+});
+
+test("a click goes first to the element itself, without the pointer of the person", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  const { data } = await desktop.click({ reference: await referenceTo(desktop, "Save") });
+  assert.deepEqual(driver.tools, ["click"]);
+  assert.equal(driver.sent.at(-1)!.args.uia_only, true);
+  assert.equal(data.real, false);
+});
+
+test("the next way follows only after an answer that nothing was sent", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  driver.on.click = ({ delivery_mode }) =>
+    delivery_mode === "background" ? refused("background_unavailable") : undefined;
+  const { data } = await desktop.click({ reference: await referenceTo(desktop, "Save") });
+  assert.equal(driver.tools.length, 3);
+  assert.equal(data.real, true);
+});
+
+test("a click with an unknown result is not repeated", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  driver.on.click = () => ({ error: true, text: "lost", data: { status: "unknown" } });
+  const { data } = await desktop.click({ reference: await referenceTo(desktop, "Save") });
+  assert.deepEqual(driver.tools, ["click"]);
+  assert.equal(data.confirmed, false);
+});
+
+test("a button that keeps its program busy with a dialog is not clicked again", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  driver.on.click = () => {
+    driver.windows.push({ pid: 10, window_id: 101, title: "Sure?", app_name: "shop.exe" });
+    return refused("no_answer");
+  };
+  const { data } = await desktop.click({ reference: await referenceTo(desktop, "Save") });
+  assert.deepEqual(driver.tools, ["click"]);
+  assert.equal((data.changes as string[]).length, 1);
+});
+
+test("a reference stays the same while its element is there, also after a new driver", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  const save = await referenceTo(desktop, "Save");
+  driver.windows[0]!.elements!.splice(1, 0, { role: "Text", name: "New", parent_index: 0 });
+  assert.equal(await referenceTo(desktop, "Save"), save);
+  driver.restart();
+  let clicked: string | undefined;
+  driver.on.click = (args) => void (clicked = driver.element(args)?.name);
+  await desktop.click({ reference: save });
+  assert.equal(clicked, "Save");
+});
+
+test("a reference never moves to a different element", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  const save = await referenceTo(desktop, "Save");
+  const row = await referenceTo(desktop, "Row");
+  driver.windows[0]!.elements![2]!.name = "Delete";
+  assert.notEqual(await referenceTo(desktop, "Delete"), save);
+  await assert.rejects(desktop.click({ reference: save }), fails("stale_reference"));
+  // Two elements look the same, so after a new read nobody can tell which of them it was.
+  await assert.rejects(desktop.click({ reference: row }), fails("stale_reference"));
+  assert.deepEqual(driver.tools, []);
+});
+
+test("fill ends when the field has the text, and tells when it does not take it", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  const name = await referenceTo(desktop, "Name");
+  // The first way says yes and changes nothing, as some programs do.
+  driver.on.set_value = ({ value }) =>
+    void (driver.windows[0]!.elements![1]!.value = String(value));
+  await desktop.fill(name, "Ada");
+  assert.deepEqual(driver.tools, ["semantic_action", "set_value"]);
+  driver.on.set_value = () => undefined;
+  await assert.rejects(desktop.fill(name, "Bob"), fails("not_filled"));
+});
+
+test("select takes the option of a combo box, and the item of any other list", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  const list = await referenceTo(desktop, "Colors");
+  let clicked: string | undefined;
+  driver.on.click = (args) => void (clicked = driver.element(args)?.name);
+  await desktop.select(list, "Blue");
+  assert.equal(clicked, "Blue");
+  await assert.rejects(desktop.select(list, "Green"), /Red, Blue/);
+  driver.windows[0]!.elements![5]!.role = "ComboBox";
+  await desktop.select(await referenceTo(desktop, "Colors"), "Blue");
+  assert.equal(driver.tools.at(-1), "set_value");
+});
+
+test("check sends nothing if the box has the state already", async () => {
+  const driver = new FakeDriver(form());
+  driver.windows[0]!.elements!.push({ role: "CheckBox", name: "Gift", checked: "on" });
+  const desktop = desktopOf(driver);
+  const box = await referenceTo(desktop, "Gift");
+  await desktop.check(box, true);
+  assert.deepEqual(driver.tools, []);
+  await desktop.check(box, false);
+  assert.deepEqual(driver.tools, ["click"]);
+});
+
+test("a point needs a screenshot of the window in its present size", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  const click = (x: number) => desktop.click({ window: "shop", point: { x, y: 20 } });
+  await assert.rejects(click(10), fails("no_screenshot"));
+  const get = driver.on.get_window_state;
+  driver.on.get_window_state = ({ include_accessibility_tree }) =>
+    include_accessibility_tree === false
+      ? {
+          image: Buffer.from("png"),
+          data: { capture_id: "fresh", screenshot_width: 800, screenshot_height: 600 },
+        }
+      : get?.({});
+  await desktop.screenshot("shop", false);
+  await click(10);
+  await assert.rejects(click(900), fails("bad_point"));
+  driver.windows[0]!.bounds = { x: 100, y: 100, width: 500, height: 600 };
+  await assert.rejects(click(10), fails("old_screenshot"));
+});
+
+test("a window of another agent gets no input", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  driver.on.claim_window = () => refused("window_claimed", { holder: "Agent b" });
+  await assert.rejects(desktop.press({ window: "shop" }, "Enter"), fails("window_claimed"));
+  assert.deepEqual(driver.tools, []);
+});
+
+test("a window is free again after a time without an action", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  await desktop.press({ window: "shop" }, "Enter");
+  await desktop.releaseIdle();
+  assert.deepEqual(driver.tools, ["press_key"]);
+  await desktop.releaseIdle(Date.now() + 60 * 60_000);
+  assert.equal(driver.tools.at(-1), "release_window");
+});
+
+test("after Escape nothing is sent until the person agrees", async () => {
+  const driver = new FakeDriver(form());
+  const own = memory();
+  const desktop = desktopOf(driver, own);
+  driver.on.press_key = () => refused("human_stop");
+  const press = (on = desktop) => on.press({ window: "shop" }, "Enter");
+  await assert.rejects(press(), fails("human_stop"));
+  delete driver.on.press_key;
+  driver.sent.length = 0;
+  await assert.rejects(press(), fails("human_stop"));
+  // A new background process remembers it too.
+  await assert.rejects(press(desktopOf(driver, own)), fails("human_stop"));
+  assert.deepEqual(driver.tools, []);
+  await desktop.resume();
+  assert.equal(driver.closed, 1);
+  await press();
+  assert.deepEqual(driver.tools, ["press_key"]);
+});
+
+test("close tells about a dialog and does not ask twice", async () => {
+  const driver = new FakeDriver(form());
+  const window = driver.windows[0]!;
+  window.elements!.push(
+    { role: "TitleBar", parent_index: 0 },
+    { role: "Button", name: "Minimieren", parent_index: 8 },
+    { role: "Button", name: "Maximieren", parent_index: 8 },
+    { role: "Button", name: "Schließen", parent_index: 8 },
+  );
+  const desktop = desktopOf(driver);
+  const names: (string | undefined)[] = [];
+  driver.on.click = (args) => {
+    names.push(driver.element(args)?.name);
+    driver.windows.push({ pid: 10, window_id: 101, title: "Save?", app_name: "shop.exe" });
+  };
+  assert.equal((await desktop.manage("Order", "close")).data.closed, false);
+  assert.deepEqual(names, ["Schließen"]);
+  driver.windows.pop();
+  driver.on.click = () => void (driver.windows = []);
+  assert.equal((await desktop.manage("Order", "close")).data.closed, true);
+});
+
+test("a program made of a web page is read again until its page is there", async () => {
+  const driver = new FakeDriver(form());
+  const page = [{ role: "Pane", class_name: "Chrome_WidgetWin_1" }];
+  let reads = 0;
+  driver.windows[0]!.elements = page;
+  driver.on.get_window_state = () => {
+    if (++reads === 2)
+      driver.windows[0]!.elements = [
+        ...page,
+        { role: "Document", name: "Editor", parent_index: 0 },
+      ];
+  };
+  assert.ok(await referenceTo(desktopOf(driver), "Editor"));
+});

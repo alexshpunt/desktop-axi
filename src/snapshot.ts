@@ -9,6 +9,7 @@ export interface Element {
   label?: string;
   name?: string;
   automation_id?: string;
+  class_name?: string;
   help_text?: string;
   value?: string;
   actions?: string[];
@@ -68,6 +69,11 @@ export function uniqueKeys(elements: Element[]): Map<number, string> {
   for (const key of keys.values()) count.set(key, (count.get(key) ?? 0) + 1);
   return new Map([...keys].filter(([, key]) => count.get(key) === 1));
 }
+
+/** A program made of a web page names the page only some time after the first question for its elements. */
+export const isPageMissing = (elements: Element[]): boolean =>
+  elements.some((element) => element.class_name?.startsWith("Chrome_")) &&
+  !elements.some((element) => roleOf(element) === "document");
 
 export interface RenderOptions {
   /** Also elements outside the visible part. */
