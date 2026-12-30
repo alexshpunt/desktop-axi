@@ -111,7 +111,7 @@ function withoutTwins(windows: Window[]): Window[] {
 export class Desktop {
   private readonly driver: Driver;
   private readonly memory: Memory;
-  private readonly owner: string;
+  private name: string;
   private readonly activity: Activity;
   private windows = new Map<string, Window>();
   private references = new Map<string, Reference>();
@@ -119,11 +119,17 @@ export class Desktop {
   private readonly claims = new Map<string, { window: Window; used: number }>();
   private generation = 0;
 
-  constructor(driver: Driver, memory: Memory, owner: string) {
+  /** People and other agents see the name. */
+  constructor(driver: Driver, memory: Memory, name: string) {
     this.driver = driver;
     this.memory = memory;
-    this.owner = owner;
-    this.activity = new Activity(driver, owner);
+    this.name = name;
+    this.activity = new Activity(driver, name);
+  }
+
+  async rename(name: string): Promise<void> {
+    this.name = name;
+    await this.activity.rename(name);
   }
 
   /** A new driver process does not know the claims and marks of the old one. */
@@ -309,7 +315,7 @@ export class Desktop {
       return;
     }
     const { pid, window_id } = window;
-    const holder = this.owner;
+    const holder = this.name;
     const reply = await this.driver.call("claim_window", { pid, window_id, holder });
     this.checkDriver();
     if (codeOf(reply) === "human_stop") this.stop();

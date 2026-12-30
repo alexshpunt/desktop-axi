@@ -12,10 +12,10 @@ import { CommandError } from "./errors.ts";
 import type { Crop } from "./capture.ts";
 import { convertSound, cropPicture, film } from "./film.ts";
 import { HELP } from "./help.ts";
-import { addressOf, ownerOf, type Answer, type Call } from "./protocol.ts";
+import { addressOf, nameFor, ownerOf, type Answer, type Call } from "./protocol.ts";
 import { isFetching, PACKAGED_RUNTIME } from "./runtime/native-runtime.ts";
 
-const VERSION = "0.1.3";
+const VERSION = "0.1.4";
 const SELF = fileURLToPath(import.meta.url);
 /** A new build ends the background process of the old one. */
 const BUILD = `${VERSION}-${statSync(SELF).mtimeMs}`;
@@ -48,7 +48,8 @@ async function ask(request: Request): Promise<Answer> {
   const owner = ownerOf(process.env);
   const address = addressOf(owner);
   const interop = process.env.WSL_INTEROP;
-  const call: Call = { version: BUILD, request, ...(interop ? { interop } : {}) };
+  const name = nameFor(process.env);
+  const call: Call = { version: BUILD, request, name, ...(interop ? { interop } : {}) };
   for (let attempt = 0, started = false; attempt < 150; attempt++) {
     // Without this line, the first command looks as if it hangs.
     const notice = setTimeout(async () => {

@@ -232,6 +232,26 @@ test("a window of another agent gets no input", async () => {
   assert.deepEqual(driver.tools, []);
 });
 
+test("people and other agents see the new title of a chat at once", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  const names: unknown[] = [];
+  driver.on.agent_desktop_activity = ({ operation, label, name }) => {
+    if (operation === "configure") names.push(label);
+    if (operation === "status_update") names.push(name);
+  };
+  await desktop.rename("Fix the login · t1");
+  await desktop.press({ window: "shop" }, "Enter");
+  assert.equal(
+    driver.sent.find(({ tool }) => tool === "claim_window")?.args.holder,
+    "Fix the login · t1",
+  );
+  await desktop.rename("Fix the login · t1");
+  assert.deepEqual(names.splice(0), ["Fix the login · t1", "Fix the login · t1"]);
+  await desktop.rename("Test the login · t1");
+  assert.deepEqual(names, ["Test the login · t1", "Test the login · t1"]);
+});
+
 test("a window is free again after a time without an action", async () => {
   const driver = new FakeDriver(form());
   const desktop = desktopOf(driver);

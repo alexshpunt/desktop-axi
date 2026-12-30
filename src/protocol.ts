@@ -8,6 +8,8 @@ import type { Request } from "./commands.ts";
 export interface Call {
   version: string;
   request: Request;
+  /** What people see on the desktop. */
+  name: string;
   interop?: string;
 }
 
@@ -31,6 +33,28 @@ export function ownerOf(env: NodeJS.ProcessEnv): string {
     env.TMUX_PANE ??
     env.WT_SESSION;
   return id ? `Agent ${id.replace(/[^\w.-]/g, "").slice(0, 20)}` : "Agent";
+}
+
+/** The driver refuses a longer name, and one with characters that it cannot draw. */
+const NAME_LENGTH = 48;
+const NOT_DRAWN = /[\p{Cc}\u202a-\u202e\u2066-\u2069\s]+/gu;
+
+/** People know an agent by the title of its chat. The number stays complete, because titles can be the same. */
+export function nameFor(env: NodeJS.ProcessEnv): string {
+  const clean = (text = "") => text.replace(NOT_DRAWN, " ").trim();
+  const title = [...clean(env.DESKTOP_AXI_TITLE)];
+  const number = clean(env.DESKTOP_AXI_NUMBER).slice(0, 20);
+  if (!title.length) return number ? `Agent ${number}` : ownerOf(env);
+  const end = number && ` · ${number}`;
+  const room = NAME_LENGTH - end.length;
+  const short =
+    title.length > room
+      ? `${title
+          .slice(0, room - 1)
+          .join("")
+          .trimEnd()}…`
+      : title.join("");
+  return short + end;
 }
 
 function folder(): string {

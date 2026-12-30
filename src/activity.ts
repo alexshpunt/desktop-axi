@@ -28,7 +28,7 @@ export class Activity {
   private active = false;
 
   private readonly driver: Driver;
-  private readonly label: string;
+  private label: string;
 
   constructor(driver: Driver, label: string) {
     this.driver = driver;
@@ -46,17 +46,34 @@ export class Activity {
     if (this.active) return;
     this.active = true;
     const generation = ++this.generation;
-    const { label } = this;
     this.sequence = 0;
-    await this.send({ operation: "configure", label, panel: true, outline: true, point: true });
+    await this.configure();
     await this.send({ operation: "begin", intent: "Working on the desktop", generation });
-    const sequence = ++this.sequence;
-    const name = label;
-    await this.send({
+    await this.identify();
+  }
+
+  /** The chat of the agent can get a new title while the agent works. */
+  async rename(label: string): Promise<void> {
+    if (label === this.label) return;
+    this.label = label;
+    if (!this.active) return;
+    await this.configure();
+    await this.identify();
+  }
+
+  /** The name at the marks. */
+  private configure(): Promise<boolean> {
+    const { label } = this;
+    return this.send({ operation: "configure", label, panel: true, outline: true, point: true });
+  }
+
+  /** The name at the cursor and in the list of agents. */
+  private identify(): Promise<boolean> {
+    return this.send({
       operation: "status_update",
-      generation,
-      sequence,
-      name,
+      generation: this.generation,
+      sequence: ++this.sequence,
+      name: this.label,
       pi_pid: process.pid,
     });
   }

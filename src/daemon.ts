@@ -174,7 +174,10 @@ export async function serve(owner: string, version: string): Promise<void> {
         ? await capture(request)
         : request.command === "record"
           ? await record(request)
-          : await inTurn(seatOf(machine), (desktop) => run(desktop, request));
+          : await inTurn(seatOf(machine), async (desktop) => {
+              await desktop.rename(call.name);
+              return run(desktop, request);
+            });
       return {
         ok: true,
         text: result.text,

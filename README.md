@@ -53,7 +53,9 @@ A small process in the background keeps the driver and the references of one age
 - Three presses of Escape stop the agent. It can send nothing more until the person agrees and the agent runs `desktop-axi resume`.
 - A window belongs to the agent that acts in it first. Another agent gets an error. The window is free again after 5 minutes without an action.
 
-An agent is known by the session in its environment. `DESKTOP_AXI_SESSION` sets a different name.
+An agent is known by the session in its environment. `DESKTOP_AXI_SESSION` sets a different one.
+
+People and other agents see the name of an agent, such as `Fix the login · t33n3`. The program that runs the agent sets it with `DESKTOP_AXI_TITLE` and `DESKTOP_AXI_NUMBER`. A long title is cut. Without a title, the name is `Agent` with the number or the session.
 
 ## Another computer
 
