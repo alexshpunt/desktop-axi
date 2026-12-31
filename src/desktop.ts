@@ -66,6 +66,8 @@ export type Target = { reference: string } | { window: string; point?: Point };
 
 /** Models get a picture of this size without a second change of its size. */
 const CLAIM_IDLE_MS = 5 * 60_000;
+/** How long the page of a program made of a web page can take, in milliseconds. */
+const PAGE_WAIT_MS = 3000;
 /** Its windows ignore keys in the background without an error, but they take text. */
 const STORE_APP = "ApplicationFrameHost";
 /** Windows without a frame that cover the screen and hold nothing to use. */
@@ -387,7 +389,7 @@ export class Desktop {
     const { find } = options;
     const read = () => this.elements(window, { max_elements: Math.max(1500, limit * 3) });
     let { elements, data } = await read();
-    for (let waited = 0; waited < 3000 && isPageMissing(elements); waited += 300) {
+    for (let waited = 0; waited < PAGE_WAIT_MS && isPageMissing(elements); waited += 300) {
       await delay(300);
       ({ elements, data } = await read());
     }
@@ -1159,6 +1161,7 @@ export class Desktop {
     const started = Date.now();
     const seconds = () => `${((Date.now() - started) / 1000).toFixed(1)} s`;
     let last = "";
+    let seen: number | undefined;
     for (;;) {
       const window = await this.window(query).catch((error: unknown) => {
         if (error instanceof CommandError && error.code === "no_window") return undefined;
@@ -1173,12 +1176,23 @@ export class Desktop {
             text: `${label(window)} is open, after ${seconds()}`,
             data: { met: true, window },
           };
-        if ((await this.contains(window, wanted)) === (condition.text !== undefined))
+        const found = await this.contains(window, wanted);
+        seen ??= Date.now();
+        // Without its page, a program made of a web page has no text at all.
+        const early =
+          found === false &&
+          condition.gone !== undefined &&
+          Date.now() - seen < PAGE_WAIT_MS &&
+          isPageMissing((await this.elements(window, { session: "wait" })).elements);
+        if (found === (condition.text !== undefined) && !early)
           return {
             text: `${quote(wanted)} is ${condition.text === undefined ? "gone from" : "in"} ${label(window)}, after ${seconds()}`,
             data: { met: true, window: window.name },
           };
-        last = ` ${label(window)} is open.`;
+        last =
+          found === undefined
+            ? ` ${label(window)} is open, but the program does not answer, so it is not known if ${quote(wanted)} is there.`
+            : ` ${label(window)} is open.`;
       }
       if (Date.now() - started >= timeout)
         throw new CommandError(
@@ -1190,20 +1204,25 @@ export class Desktop {
     }
   }
 
-  /** A separate session of the driver, so the references of the last snapshot stay good. */
-  private async contains(window: Window, text: string): Promise<boolean> {
+  /**
+   * If a window has a text, or nothing if the program did not answer in time.
+   * A separate session of the driver, so the references of the last snapshot stay good.
+   */
+  private async contains(window: Window, text: string): Promise<boolean | undefined> {
     if (window.title.toLowerCase().includes(text.toLowerCase())) return true;
-    const { elements } = await this.elements(window, {
+    const { elements, data } = await this.elements(window, {
       query: text,
       max_elements: 50,
       session: "wait",
     });
     const wanted = text.toLowerCase();
-    return elements.some((element) =>
+    const found = elements.some((element) =>
       [element.name, element.label, element.value].some((part) =>
         part?.toLowerCase().includes(wanted),
       ),
     );
+    // A search counts only matches, so without one only the time can cut it off.
+    return found || (data.truncated === true ? undefined : false);
   }
 
   async end(): Promise<void> {

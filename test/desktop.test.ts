@@ -317,3 +317,37 @@ test("a program made of a web page is read again until its page is there", async
   };
   assert.ok(await referenceTo(desktopOf(driver), "Editor"));
 });
+
+const busy = { data: { elements: [], truncated: true } };
+
+test("a text is not gone while the program does not answer", async () => {
+  const driver = new FakeDriver(form());
+  driver.on.get_window_state = () => busy;
+  await assert.rejects(desktopOf(driver).wait("shop", { gone: "Saving" }, 600), fails("timeout"));
+});
+
+test("wait goes on when the program answers again", async () => {
+  const driver = new FakeDriver(form());
+  const window = driver.windows[0]!;
+  window.elements!.push({ role: "Text", name: "Saving", parent_index: 0 });
+  let reads = 0;
+  driver.on.get_window_state = () => {
+    reads++;
+    if (reads < 3) return busy;
+    if (reads === 4) window.elements!.pop();
+    return undefined;
+  };
+  const { data } = await desktopOf(driver).wait("shop", { gone: "Saving" }, 5000);
+  assert.equal(data.met, true);
+  assert.ok(reads >= 4);
+});
+
+test("a text of a web page is not gone before the page is there", async () => {
+  const driver = new FakeDriver(form());
+  const page = [{ role: "Pane", class_name: "Chrome_WidgetWin_1" }];
+  driver.windows[0]!.elements = page;
+  const desktop = desktopOf(driver);
+  await assert.rejects(desktop.wait("shop", { gone: "Saving" }, 600), fails("timeout"));
+  driver.windows[0]!.elements = [...page, { role: "Document", name: "Editor", parent_index: 0 }];
+  assert.equal((await desktop.wait("shop", { gone: "Saving" }, 600)).data.met, true);
+});
