@@ -385,10 +385,14 @@ export class Desktop {
     if (!this.trayWindows.hidden_tray_icons) await turn();
     const list = await this.hiddenIcons();
     const hidden = list ? await this.tray(list) : { icons: [] };
-    const found = iconOf(hidden.icons, query);
-    if (list && found) return this.clickIcon(list, found, { right });
-    if (list) await turn();
-    throw Desktop.noIcon(query, [...visible.icons, ...hidden.icons]);
+    try {
+      const found = iconOf(hidden.icons, query);
+      if (!list || !found) throw Desktop.noIcon(query, [...visible.icons, ...hidden.icons]);
+      return await this.clickIcon(list, found, { right });
+    } finally {
+      // It would stay open over the windows of the person.
+      if (this.trayWindows.hidden_tray_icons) await turn().catch(() => undefined);
+    }
   }
 
   private async clickIcon(
@@ -459,9 +463,9 @@ export class Desktop {
     if (!this.claims.size) await this.activity.end();
   }
 
-  private async release({ name, pid, window_id }: Window): Promise<void> {
+  private async release({ name, window_id }: Window): Promise<void> {
     if (!this.claims.delete(name)) return;
-    await this.driver.call("release_window", { pid, window_id }).catch(() => undefined);
+    await this.driver.call("release_window", { window_id }).catch(() => undefined);
   }
 
   // Reading
@@ -744,7 +748,8 @@ export class Desktop {
     const confirmed = delivery.confirmed || ((await place.check?.()) ?? false);
     // Input that opens a dialog or closes the window takes away the place where the driver looks for its effect.
     const uncertain =
-      delivery.uncertain && !(/foreground_lost/.test(delivery.reply.text) && changes.length);
+      delivery.uncertain &&
+      !(/foreground_lost|0x80070578/.test(delivery.reply.text) && changes.length);
     end(uncertain ? "unknown" : "done");
     const where =
       "real" in delivery.way && delivery.way.real ? ", with the real mouse and keyboard" : "";

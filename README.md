@@ -42,6 +42,7 @@ The first command downloads the driver from its GitHub release and checks its ha
 - **Windows** have short names, such as `w3`. A command also takes the name of the program or a part of the title. If two windows match, the command lists them and does nothing.
 - **Elements** have references, such as `@e5`. A reference stays with its element. It never moves to a different one: if the element is gone, the command fails.
 - **Points** are pixels of the last screenshot of the window. Use them for programs that do not name their elements, such as games.
+- **Icons at the clock** belong to programs that can run without a window, such as messengers. The list of windows names the visible ones. `tray NAME` presses an icon, and `tray NAME --right` opens its menu. If no visible icon matches, the command also looks at the hidden icons.
 - **Actions** work in the background if the program permits it. Then they do not move the mouse and do not bring the window to the front. If the program refuses this way and nothing was sent, the real mouse and keyboard follow, and the answer tells so. An action with an unknown result is not repeated.
 - **Answers** also tell which windows opened or closed because of the action.
 

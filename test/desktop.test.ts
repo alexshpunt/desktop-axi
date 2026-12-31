@@ -424,21 +424,24 @@ test("a press of an icon tells which window opened and gives the taskbar back", 
   };
   const { data } = await desktopOf(driver).pressIcon("chat", false);
   assert.equal((data.changes as string[]).length, 1);
-  assert.equal(driver.sent.at(-1)!.tool, "release_window");
+  // The driver refuses a release with any other argument.
+  assert.deepEqual(driver.sent.at(-1), { tool: "release_window", args: { window_id: 10 } });
 });
 
-test("a hidden icon is found after the list of the hidden icons opens", async () => {
+test("a hidden icon is pressed in the list of the hidden icons, which closes after it", async () => {
   const driver = new FakeDriver(taskbar(arrow, icon("Mail")));
   const presses = pressesOf(driver, hiddenIcons(icon("Chat")));
   await desktopOf(driver).pressIcon("chat", true);
-  assert.deepEqual(presses, [arrow.name, "right Chat"]);
+  assert.deepEqual(presses, [arrow.name, "right Chat", arrow.name]);
 });
 
-test("the list of the hidden icons closes again when no icon matches", async () => {
+test("the list of the hidden icons closes again when no icon or several icons match", async () => {
   const driver = new FakeDriver(taskbar(arrow, icon("Mail")));
-  const presses = pressesOf(driver, hiddenIcons(icon("Chat")));
-  await assert.rejects(desktopOf(driver).pressIcon("game", false), fails("no_icon"));
-  assert.deepEqual(presses, [arrow.name, arrow.name]);
+  const presses = pressesOf(driver, hiddenIcons(icon("Chat one"), icon("Chat two")));
+  const desktop = desktopOf(driver);
+  await assert.rejects(desktop.pressIcon("game", false), fails("no_icon"));
+  await assert.rejects(desktop.pressIcon("chat", false), fails("ambiguous_icon"));
+  assert.deepEqual(presses, [arrow.name, arrow.name, arrow.name, arrow.name]);
 });
 
 test("nothing is pressed when no icon matches and none is hidden", async () => {
