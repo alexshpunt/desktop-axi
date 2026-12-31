@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolResultSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import manifest from "../package.json" with { type: "json" };
 import { CommandError } from "./errors.ts";
 import { WindowIdentity } from "./identity.ts";
 import { findRuntime } from "./runtime/native-runtime.ts";
@@ -176,7 +177,7 @@ export class CuaDriver implements Driver {
     pipe.stderr?.on("data", (chunk: Buffer) => {
       this.stderr = (this.stderr + chunk.toString()).slice(-2000);
     });
-    const client = new Client({ name: "desktop-axi", version: "0.1.4" });
+    const client = new Client({ name: "desktop-axi", version: manifest.version });
     client.onclose = () => {
       if (this.client === client) this.client = undefined;
     };

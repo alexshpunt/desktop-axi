@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import manifest from "../package.json" with { type: "json" };
 import { numberOf, parseCommand } from "./arguments.ts";
 import type { Request } from "./commands.ts";
 import { serve } from "./daemon.ts";
@@ -15,7 +16,7 @@ import { HELP } from "./help.ts";
 import { addressOf, nameFor, ownerOf, type Answer, type Call } from "./protocol.ts";
 import { isFetching, PACKAGED_RUNTIME } from "./runtime/native-runtime.ts";
 
-const VERSION = "0.1.4";
+const VERSION = manifest.version;
 const SELF = fileURLToPath(import.meta.url);
 /** A new build ends the background process of the old one. */
 const BUILD = `${VERSION}-${statSync(SELF).mtimeMs}`;
