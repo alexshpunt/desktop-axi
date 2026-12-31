@@ -7,6 +7,7 @@ export interface FakeWindow {
   title: string;
   app_name: string;
   minimized?: boolean;
+  kind?: string;
   bounds?: { x: number; y: number; width: number; height: number };
   elements?: Partial<Element>[];
 }

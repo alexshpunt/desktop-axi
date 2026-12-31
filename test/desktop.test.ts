@@ -351,3 +351,107 @@ test("a text of a web page is not gone before the page is there", async () => {
   driver.windows[0]!.elements = [...page, { role: "Document", name: "Editor", parent_index: 0 }];
   assert.equal((await desktop.wait("shop", { gone: "Saving" }, 600)).data.met, true);
 });
+
+const icon = (name: string, more: object = {}) => ({
+  role: "Button",
+  name,
+  automation_id: "NotifyItemIcon",
+  class_name: "SystemTray.NormalButton",
+  ...more,
+});
+const arrow = icon("Show hidden icons", { automation_id: "SystemTrayIcon" });
+const taskbar = (...elements: object[]): FakeWindow => ({
+  pid: 1,
+  window_id: 10,
+  title: "Taskbar",
+  app_name: "explorer.exe",
+  kind: "taskbar",
+  elements: [
+    { role: "Button", name: "Start", automation_id: "StartButton" },
+    ...elements,
+    icon("Input\nEnglish", { automation_id: "SystemTrayIcon" }),
+    icon("Show Desktop", {
+      automation_id: "SystemTrayIcon",
+      class_name: "SystemTray.ShowDesktopButton",
+    }),
+  ],
+});
+const hiddenIcons = (...elements: object[]): FakeWindow => ({
+  ...taskbar(),
+  window_id: 11,
+  title: "Hidden tray icons",
+  kind: "hidden_tray_icons",
+  elements,
+});
+/** Each press goes to the name of the icon. The arrow opens and closes the list of the hidden icons. */
+function pressesOf(driver: FakeDriver, hidden?: FakeWindow): string[] {
+  const presses: string[] = [];
+  driver.on.click = (args) => {
+    const name = driver.element(args)!.name!;
+    presses.push(args.button === "right" ? `right ${name}` : name);
+    if (name !== arrow.name || !hidden) return;
+    const open = driver.windows.includes(hidden);
+    driver.windows = open
+      ? driver.windows.filter((window) => window !== hidden)
+      : [...driver.windows, hidden];
+  };
+  return presses;
+}
+
+test("the list of windows names the icons at the clock, and the taskbar is no window", async () => {
+  const desktop = desktopOf(new FakeDriver(form(), taskbar(icon("Chat\n3 new messages"))));
+  const { data } = await desktop.list();
+  assert.deepEqual(data.tray, ["Chat", "Input"]);
+  assert.equal((data.windows as unknown[]).length, 1);
+});
+
+test("a search without a window names the icon and does not press it", async () => {
+  const driver = new FakeDriver(form(), taskbar(icon("Chat Desktop")));
+  await assert.rejects(
+    desktopOf(driver).snapshot("chat"),
+    (error: CommandError) =>
+      error.code === "no_window" &&
+      error.message.includes("Chat Desktop") &&
+      error.help!.includes("tray chat"),
+  );
+  assert.deepEqual(driver.sent, []);
+});
+
+test("a press of an icon tells which window opened and gives the taskbar back", async () => {
+  const driver = new FakeDriver(taskbar(icon("Chat")));
+  driver.on.click = () => {
+    driver.windows.push({ pid: 5, window_id: 50, title: "Chat", app_name: "chat.exe" });
+  };
+  const { data } = await desktopOf(driver).pressIcon("chat", false);
+  assert.equal((data.changes as string[]).length, 1);
+  assert.equal(driver.sent.at(-1)!.tool, "release_window");
+});
+
+test("a hidden icon is found after the list of the hidden icons opens", async () => {
+  const driver = new FakeDriver(taskbar(arrow, icon("Mail")));
+  const presses = pressesOf(driver, hiddenIcons(icon("Chat")));
+  await desktopOf(driver).pressIcon("chat", true);
+  assert.deepEqual(presses, [arrow.name, "right Chat"]);
+});
+
+test("the list of the hidden icons closes again when no icon matches", async () => {
+  const driver = new FakeDriver(taskbar(arrow, icon("Mail")));
+  const presses = pressesOf(driver, hiddenIcons(icon("Chat")));
+  await assert.rejects(desktopOf(driver).pressIcon("game", false), fails("no_icon"));
+  assert.deepEqual(presses, [arrow.name, arrow.name]);
+});
+
+test("nothing is pressed when no icon matches and none is hidden", async () => {
+  const driver = new FakeDriver(taskbar(icon("Mail")));
+  await assert.rejects(desktopOf(driver).pressIcon("chat", false), fails("no_icon"));
+  await assert.rejects(desktopOf(driver).pressIcon("show desktop", false), fails("no_icon"));
+  assert.deepEqual(driver.sent, []);
+});
+
+test("Escape of the person stops a press of an icon", async () => {
+  const driver = new FakeDriver(taskbar(icon("Chat")));
+  driver.on.click = () => refused("human_stop");
+  const desktop = desktopOf(driver);
+  await assert.rejects(desktop.pressIcon("chat", false), fails("human_stop"));
+  await assert.rejects(desktop.pressIcon("chat", false), fails("human_stop"));
+});

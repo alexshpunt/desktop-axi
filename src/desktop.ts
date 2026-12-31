@@ -6,6 +6,7 @@ import { codeOf, deliver, reasonOf, type Delivery, type Way } from "./delivery.t
 import type { Data, Driver } from "./driver.ts";
 import { CommandError } from "./errors.ts";
 import { chordOf } from "./keys.ts";
+import { iconOf, namesOf, trayOf, type Tray, type TrayIcon } from "./tray.ts";
 import {
   elementsOf,
   matching,
@@ -70,13 +71,20 @@ const CLAIM_IDLE_MS = 5 * 60_000;
 const PAGE_WAIT_MS = 3000;
 /** Its windows ignore keys in the background without an error, but they take text. */
 const STORE_APP = "ApplicationFrameHost";
+/** The windows with the icons at the clock, by the kind that the driver gives. They are no windows of a program. */
+const TRAY_WINDOWS = { taskbar: "the taskbar", hidden_tray_icons: "the hidden icons" } as const;
+type TrayWindow = keyof typeof TRAY_WINDOWS;
+/** How long the list of the hidden icons can take to open, in milliseconds. */
+const HIDDEN_ICONS_MS = 2000;
 /** Windows without a frame that cover the screen and hold nothing to use. */
 const SYSTEM = new Set(["program manager", "windows input experience", "nvidia geforce overlay"]);
 
 const some = (names: string[], most = 30) =>
   names.slice(0, most).join(", ") + (names.length > most ? ` and ${names.length - most} more` : "");
 const quote = (text: string) => `"${text.length > 60 ? `${text.slice(0, 60)}…` : text}"`;
-const label = (window: Window) => `${window.name} ${quote(window.title || window.app)}`;
+const isTray = ({ name }: Window) => Object.values<string>(TRAY_WINDOWS).includes(name);
+const label = (window: Window) =>
+  isTray(window) ? window.name : `${window.name} ${quote(window.title || window.app)}`;
 const elementLabel = (element: Element) =>
   [roleOf(element), nameOf(element) && quote(nameOf(element))].filter(Boolean).join(" ");
 
@@ -116,6 +124,7 @@ export class Desktop {
   private name: string;
   private readonly activity: Activity;
   private windows = new Map<string, Window>();
+  private trayWindows: Partial<Record<TrayWindow, Window>> = {};
   private references = new Map<string, Reference>();
   private readonly shots = new Map<string, Shot>();
   private readonly claims = new Map<string, { window: Window; used: number }>();
@@ -177,6 +186,7 @@ export class Desktop {
     const raw = (data.windows ?? []) as Data[];
     const windows: Window[] = [];
     const names: Memory["names"] = {};
+    this.trayWindows = {};
     let top: { window: Window; z: number } | undefined;
     for (const item of raw) {
       const title = String(item.title ?? "").trim();
@@ -187,11 +197,18 @@ export class Desktop {
         continue;
       const pid = Number(item.pid);
       const window_id = Number(item.window_id);
+      const app = String(item.app_name ?? "").replace(/\.exe$/i, "");
+      const known = { pid, window_id, title, app, bounds, minimized, front: false };
+      const kind = String(item.kind);
+      if (kind in TRAY_WINDOWS) {
+        const trayWindow = kind as TrayWindow;
+        this.trayWindows[trayWindow] = { ...known, name: TRAY_WINDOWS[trayWindow] };
+        continue;
+      }
       const key = `${pid}:${window_id}`;
       const name = this.memory.names[key] ?? `w${++this.memory.windows}`;
       names[key] = name;
-      const app = String(item.app_name ?? "").replace(/\.exe$/i, "");
-      const window = { name, pid, window_id, title, app, bounds, minimized, front: false };
+      const window = { ...known, name };
       windows.push(window);
       const z = typeof item.z_index === "number" ? item.z_index : -1;
       if (!minimized && z > (top?.z ?? -1)) top = { window, z };
@@ -224,10 +241,36 @@ export class Desktop {
 
   async list(): Promise<Result> {
     const windows = await this.refresh();
+    const tray = await this.visibleTray();
+    const lines = [windows.length ? Desktop.list(windows) : "No windows are open."];
+    if (tray?.icons.length)
+      lines.push(`Tray: ${namesOf(tray.icons)}${tray.arrow ? ", and hidden icons" : ""}`);
     return {
-      text: windows.length ? Desktop.list(windows) : "No windows are open.",
-      data: { windows },
+      text: lines.join("\n"),
+      data: { windows, tray: tray?.icons.map(({ name }) => name) ?? [] },
     };
+  }
+
+  /** Finds a window for a command. If there is none, the error also tells about an icon in the tray. */
+  private async windowOrIcon(query: string): Promise<Window> {
+    return this.window(query).catch(async (error: unknown) => {
+      if (!(error instanceof CommandError) || error.code !== "no_window") throw error;
+      const tray = await this.visibleTray();
+      const text = query.toLowerCase();
+      const found = tray?.icons.filter(({ name }) => name.toLowerCase().includes(text)) ?? [];
+      if (found.length)
+        throw new CommandError(
+          `No window matches ${quote(query)}, but the tray has ${namesOf(found)}.`,
+          `To press it: desktop-axi tray ${text}`,
+          "no_window",
+        );
+      if (!tray?.arrow || /^w\d+$/.test(text)) throw error;
+      throw new CommandError(
+        `${error.message}\nNo visible icon in the tray matches it. The tray also has hidden icons.`,
+        `${error.help}\nTo look at the hidden icons too, and press one: desktop-axi tray ${text}`,
+        "no_window",
+      );
+    });
   }
 
   /** Finds a window by its short name, the name of its program or a part of its title. */
@@ -309,6 +352,85 @@ export class Desktop {
     return { text: text.join("\n"), data: { windows: found } };
   }
 
+  // Tray
+
+  private async tray(window: Window): Promise<Tray> {
+    return trayOf((await this.elements(window, { max_elements: 500 })).elements);
+  }
+
+  /** The icons for a list or a hint, which must also work when the taskbar does not answer. */
+  private async visibleTray(): Promise<Tray | undefined> {
+    const { taskbar } = this.trayWindows;
+    return taskbar && (await this.tray(taskbar).catch(() => undefined));
+  }
+
+  /** Presses an icon at the clock. If no visible one matches, it opens the list of the hidden icons. */
+  async pressIcon(query: string, right: boolean): Promise<Result> {
+    this.guard();
+    await this.refresh();
+    const { taskbar } = this.trayWindows;
+    if (!taskbar)
+      throw new CommandError(
+        "This desktop has no taskbar that desktop-axi can read.",
+        undefined,
+        "no_tray",
+      );
+    const visible = await this.tray(taskbar);
+    const icon = iconOf(visible.icons, query);
+    if (icon) return this.clickIcon(taskbar, icon, { right });
+    const { arrow } = visible;
+    if (!arrow) throw Desktop.noIcon(query, visible.icons);
+    const turn = () =>
+      this.clickIcon(taskbar, { name: "hidden icons", element: arrow }, { slow: false });
+    if (!this.trayWindows.hidden_tray_icons) await turn();
+    const list = await this.hiddenIcons();
+    const hidden = list ? await this.tray(list) : { icons: [] };
+    const found = iconOf(hidden.icons, query);
+    if (list && found) return this.clickIcon(list, found, { right });
+    if (list) await turn();
+    throw Desktop.noIcon(query, [...visible.icons, ...hidden.icons]);
+  }
+
+  private async clickIcon(
+    window: Window,
+    { name, element }: TrayIcon,
+    { right = false, slow = true }: { right?: boolean; slow?: boolean },
+  ): Promise<Result> {
+    const { pid, window_id } = window;
+    const args = { pid, window_id, element_token: element.element_token };
+    // The taskbar opens a menu only for the real pointer.
+    const ways = right
+      ? Desktop.ways({ tool: "click", args: { ...args, button: "right" } }, true)
+      : Desktop.ways({ quiet: Desktop.pressing(args), tool: "click", args }, false);
+    try {
+      const done = `${right ? "right-clicked" : "clicked"} ${quote(name)}`;
+      return await this.act(window, done, ways, { element, slow });
+    } finally {
+      // All programs share the taskbar.
+      await this.release(window);
+    }
+  }
+
+  private static noIcon(query: string, icons: TrayIcon[]): CommandError {
+    return new CommandError(
+      `No icon in the tray matches ${quote(query)}. Icons: ${namesOf(icons)}`,
+      undefined,
+      "no_icon",
+    );
+  }
+
+  private async hiddenIcons(): Promise<Window | undefined> {
+    for (
+      let waited = 0;
+      waited < HIDDEN_ICONS_MS && !this.trayWindows.hidden_tray_icons;
+      waited += 100
+    ) {
+      await delay(100);
+      await this.refresh();
+    }
+    return this.trayWindows.hidden_tray_icons;
+  }
+
   /** Before the first input, the window belongs to this agent. Other agents get an error then. */
   private async claim(window: Window): Promise<void> {
     const held = this.claims.get(window.name);
@@ -332,13 +454,14 @@ export class Desktop {
 
   /** Gives back the windows that this agent did not use for long. */
   async releaseIdle(now = Date.now()): Promise<void> {
-    for (const [name, { window, used }] of this.claims) {
-      if (now - used < CLAIM_IDLE_MS) continue;
-      this.claims.delete(name);
-      const { pid, window_id } = window;
-      await this.driver.call("release_window", { pid, window_id }).catch(() => undefined);
-    }
+    for (const { window, used } of this.claims.values())
+      if (now - used >= CLAIM_IDLE_MS) await this.release(window);
     if (!this.claims.size) await this.activity.end();
+  }
+
+  private async release({ name, pid, window_id }: Window): Promise<void> {
+    if (!this.claims.delete(name)) return;
+    await this.driver.call("release_window", { pid, window_id }).catch(() => undefined);
   }
 
   // Reading
@@ -384,7 +507,7 @@ export class Desktop {
     query: string,
     options: { all?: boolean; interactive?: boolean; find?: string; limit?: number } = {},
   ): Promise<Result> {
-    const window = await this.window(query);
+    const window = await this.windowOrIcon(query);
     const limit = options.limit ?? 300;
     const { find } = options;
     const read = () => this.elements(window, { max_elements: Math.max(1500, limit * 3) });
@@ -469,7 +592,7 @@ export class Desktop {
   ): Promise<Result & { image: Buffer }> {
     const part = regionOf(region);
     const exact = full || !!part;
-    const window = await this.window(query);
+    const window = await this.windowOrIcon(query);
     const { pid, window_id } = window;
     const data = await this.read("get_window_state", {
       pid,
@@ -529,7 +652,7 @@ export class Desktop {
     this.guard();
     if ("reference" in target)
       return { ...(await this.reference(target.reference)), point: undefined };
-    const window = await this.window(target.window);
+    const window = await this.windowOrIcon(target.window);
     if (target.point) this.checkPoint(window, target.point);
     return { window, element: undefined, point: target.point };
   }
@@ -582,7 +705,13 @@ export class Desktop {
     window: Window,
     done: string,
     ways: Way[],
-    place: { element?: Element; point?: Point; check?: () => Promise<boolean> } = {},
+    place: {
+      element?: Element;
+      point?: Point;
+      check?: () => Promise<boolean>;
+      /** A program at the clock shows its window later than a program that has one already. */
+      slow?: boolean;
+    } = {},
   ): Promise<Result> {
     await this.claim(window);
     const before = new Set(this.windows.keys());
@@ -611,7 +740,7 @@ export class Desktop {
         : error;
     }
     if (codeOf(delivery.reply) === "human_stop") this.stop();
-    const changes = await this.changes(before, window);
+    const changes = await this.changes(before, window, place.slow);
     const confirmed = delivery.confirmed || ((await place.check?.()) ?? false);
     // Input that opens a dialog or closes the window takes away the place where the driver looks for its effect.
     const uncertain =
@@ -637,8 +766,8 @@ export class Desktop {
   }
 
   /** Windows that opened or closed. A dialog needs a moment to appear. */
-  private async changes(before: Set<string>, acted: Window): Promise<string[]> {
-    for (const pause of [80, 200]) {
+  private async changes(before: Set<string>, acted: Window, slow = false): Promise<string[]> {
+    for (const pause of slow ? [80, 200, 500, 1000] : [80, 200]) {
       await delay(pause);
       const windows = await this.refresh();
       const opened = windows.filter((window) => !before.has(window.name));
@@ -647,7 +776,7 @@ export class Desktop {
           ? `Opened ${label(window)}`
           : `Also new on the desktop: ${label(window)} ${window.app}`,
       );
-      if (!this.windows.has(acted.name)) lines.unshift(`Closed ${label(acted)}`);
+      if (!isTray(acted) && !this.windows.has(acted.name)) lines.unshift(`Closed ${label(acted)}`);
       if (lines.length) return lines;
     }
     return [];
@@ -662,6 +791,11 @@ export class Desktop {
         return way.args.via ? {} : capture;
       };
     return ways;
+  }
+
+  /** The press of a button without the pointer. */
+  private static pressing(args: Data): Way[] {
+    return [{ tool: "click", args: { ...args, uia_only: true, delivery_mode: "background" } }];
   }
 
   private static ways(tools: { quiet?: Way[]; tool: string; args: Data }, real: boolean): Way[] {
@@ -708,10 +842,7 @@ export class Desktop {
             ? "clicked"
             : `${button}-clicked`,
     ];
-    const quiet =
-      element && plain
-        ? [{ tool: "click", args: { ...args, uia_only: true, delivery_mode: "background" } }]
-        : [];
+    const quiet = element && plain ? Desktop.pressing(args) : [];
     const what = element ? elementLabel(element) : `${point!.x},${point!.y}`;
     const ways = Desktop.ways({ quiet, tool: "click", args }, real);
     return this.act(window, `${verb} ${what}`, point ? this.atPoint(window, ways) : ways, {
@@ -924,7 +1055,7 @@ export class Desktop {
     options: { button?: string; real?: boolean } = {},
   ): Promise<Result> {
     this.guard();
-    const window = await this.window(query);
+    const window = await this.windowOrIcon(query);
     for (const point of points) this.checkPoint(window, point);
     const from = points[0]!;
     const to = points.at(-1)!;
@@ -975,7 +1106,7 @@ export class Desktop {
 
   async menu(query: string, path: string[]): Promise<Result> {
     this.guard();
-    const window = await this.window(query);
+    const window = await this.windowOrIcon(query);
     const { pid, window_id } = window;
     const done = `chose ${path.join(" > ")}`;
     try {
@@ -1023,7 +1154,7 @@ export class Desktop {
   /** Moves, sizes, shows or closes a window. */
   async manage(query: string, operation: string, bounds: Data = {}): Promise<Result> {
     this.guard();
-    const window = await this.window(query);
+    const window = await this.windowOrIcon(query);
     const { pid, window_id } = window;
     await this.claim(window);
     const names: Record<string, string> = {
@@ -1118,7 +1249,7 @@ export class Desktop {
       .at(place);
     if (!button) return [];
     const args = { pid, window_id, element_token: button.element_token, session };
-    return [{ tool: "click", args: { ...args, uia_only: true, delivery_mode: "background" } }];
+    return Desktop.pressing(args);
   }
 
   private async close(window: Window): Promise<Result> {

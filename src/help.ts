@@ -30,6 +30,9 @@ Windows:
   record <window> FILE.mp4 --seconds N      A film, also with --region. Run it in the background to act
                                             at the same time
 
+Programs without a window, which have only an icon at the clock:
+  tray <name>                               Press the icon, also a hidden one   --right  open its menu
+
 The whole computer:
   screenshot screen FILE.png    record screen FILE.mp4 --seconds N    The main screen, only to look at it
   record sound FILE.wav --seconds N         What the computer plays

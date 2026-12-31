@@ -137,6 +137,10 @@ export async function run(
       };
       return desktop.wait(need(first, 'wait WINDOW --text "Saved"'), condition, seconds * 1000);
     }
+    case "tray": {
+      if (!first) return desktop.list();
+      return desktop.pressIcon(args.join(" "), options.right === true);
+    }
     case "resume":
       return desktop.resume();
     default:
