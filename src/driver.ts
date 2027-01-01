@@ -61,6 +61,8 @@ function variables({ label, silent }: DriverOptions): Record<string, string> {
     CUA_DRIVER_MCP_ENVELOPES: "1",
     CUA_FOCUS_RETURN: "1",
     CUA_SHARED_INPUT_LOCK: "1",
+    // Without this the driver refuses to start a program with a debugging port, which agent-browser needs for its pages.
+    CUA_DRIVER_ALLOW_DEBUGGING_LAUNCH: "1",
     CUA_SESSION_LABEL: label,
     ...(silent
       ? {}
