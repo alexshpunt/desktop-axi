@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Desktop, type Memory } from "../src/desktop.ts";
 import { CommandError } from "../src/errors.ts";
+import { stepsOf, strokesOf } from "../src/timeline.ts";
 import { FakeDriver, refused, type FakeWindow } from "./fake-driver.ts";
 
 const memory = (): Memory => ({ windows: 0, references: 0, names: {}, stopped: false });
@@ -457,4 +458,19 @@ test("Escape of the person stops a press of an icon", async () => {
   const desktop = desktopOf(driver);
   await assert.rejects(desktop.pressIcon("chat", false), fails("human_stop"));
   await assert.rejects(desktop.pressIcon("chat", false), fails("human_stop"));
+});
+
+test("timed input goes to the driver in one call, and its points need a screenshot", async () => {
+  const driver = new FakeDriver(form());
+  const desktop = desktopOf(driver);
+  const stroke = strokesOf(["10,10,0.1", "90,90,1"]);
+  await assert.rejects(desktop.pen("shop", stroke), fails("no_screenshot"));
+  assert.deepEqual(driver.tools, []);
+  const { data } = await desktop.play("shop", stepsOf(["hold:w", "wait:500"]));
+  assert.deepEqual(driver.tools, ["input_timeline"]);
+  const { args } = driver.sent.at(-1)!;
+  assert.equal(args.delivery_mode, "foreground");
+  // The driver refuses a timeline with a name of a picture.
+  assert.equal("capture_id" in args, false);
+  assert.equal(data.real, true);
 });

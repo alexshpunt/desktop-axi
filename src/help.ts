@@ -19,6 +19,14 @@ Act on an element (@e5), or on a point of the last screenshot (WINDOW 120,80):
   check @ref    uncheck @ref
   scroll <@ref | window [x,y]> <up|down|left|right> [N]
   drag <window> x,y x,y [x,y ...]
+  pen <window> x,y,PRESSURE x,y,PRESSURE ...   Draw a line with a pen. PRESSURE is 0 to 1, and it changes evenly
+                                            between two points. The word lift starts the next line
+      --eraser  --right (the button of the pen)   Tilt in degrees: x,y,PRESSURE,TILTX,TILTY
+  play <window> STEP ...                    Keys and mouse at exact times, such as in a game:
+      play w3 hold:w wait:500 Space by:300,0:400 mouse-left:200 release:w
+      KEY or KEY:MS   press it, or hold it so long    hold:KEY  release:KEY  wait:MS   in milliseconds
+      to:x,y          put the mouse on a point        by:dx,dy or by:dx,dy:MS   move it from where it is
+      wheel:N         down, or up with -N             mouse-left  mouse-right  mouse-middle   are keys too
   hover <@ref | window x,y>
   menu <window> "File > Save as"            Menu bar of the window
 
@@ -39,7 +47,7 @@ The whole computer:
 
 A window is its short name (w3), its program (notepad) or a part of its title.
 An action works in the background if the program permits it. If an action had no effect, add --real:
-it uses the real mouse and keyboard, which the person at the computer sees.
+it uses the real mouse and keyboard, which the person at the computer sees. pen and play always use them.
 A window belongs to you after your first action in it. It is free again after 5 minutes without one.
 
 Options for each command:

@@ -2,6 +2,7 @@ import { isReference, numberOf, pointOf, targetOf, type Options } from "./argume
 import type { Desktop, Point, Result } from "./desktop.ts";
 import { CommandError } from "./errors.ts";
 import { chordOf } from "./keys.ts";
+import { stepsOf, strokesOf } from "./timeline.ts";
 
 export interface Request {
   command: string;
@@ -100,6 +101,16 @@ export async function run(
           real,
         },
       );
+    case "pen":
+      return desktop.pen(
+        need(first, "pen WINDOW x,y,PRESSURE x,y,PRESSURE"),
+        strokesOf(args.slice(1), {
+          ...(options.eraser ? { eraser: true } : {}),
+          ...(options.right ? { barrel: true } : {}),
+        }),
+      );
+    case "play":
+      return desktop.play(need(first, "play WINDOW hold:w wait:500 Space"), stepsOf(args.slice(1)));
     case "hover":
       return desktop.hover(targetOf(args).target);
     case "menu": {

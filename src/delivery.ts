@@ -9,6 +9,8 @@ export interface Way {
   fresh?: () => Promise<Data>;
   /** The person sees this way: the window comes to the front, and a click uses the real pointer. */
   real?: boolean;
+  /** How long the driver can need for it, in milliseconds. */
+  wait?: number;
 }
 
 export interface Delivery {
@@ -117,7 +119,7 @@ export async function deliver(driver: Driver, ways: Way[]): Promise<Delivery> {
   for (const [index, way] of ways.entries()) {
     const accessibility = way.tool === "semantic_action" || way.args.uia_only === true;
     const args = { ...way.args, ...(await way.fresh?.()) };
-    const reply = await driver.call(way.tool, args, accessibility ? ANSWER_MS : undefined);
+    const reply = await driver.call(way.tool, args, accessibility ? ANSWER_MS : way.wait);
     if (accessibility && codeOf(reply) === "no_answer")
       return { way, reply, confirmed: true, uncertain: false, busy: true };
     if (isRefusal(reply)) {

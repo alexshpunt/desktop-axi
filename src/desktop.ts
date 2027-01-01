@@ -6,6 +6,7 @@ import { codeOf, deliver, reasonOf, type Delivery, type Way } from "./delivery.t
 import type { Data, Driver } from "./driver.ts";
 import { CommandError } from "./errors.ts";
 import { chordOf } from "./keys.ts";
+import type { Timeline } from "./timeline.ts";
 import { iconOf, namesOf, trayOf, type Tray, type TrayIcon } from "./tray.ts";
 import {
   elementsOf,
@@ -792,8 +793,8 @@ export class Desktop {
     for (const way of ways)
       way.fresh = async () => {
         const capture = await this.capture(window);
-        // The driver takes a path of many points only without the name of the picture.
-        return way.args.via ? {} : capture;
+        // The driver takes a path of many points and a timeline only without the name of the picture.
+        return way.args.via || way.args.events ? {} : capture;
       };
     return ways;
   }
@@ -1087,6 +1088,29 @@ export class Desktop {
       ),
       { point: from },
     );
+  }
+
+  /** Draws with a pen that programs take for a real one. */
+  async pen(
+    query: string,
+    { strokes, ...timeline }: Timeline & { strokes: number },
+  ): Promise<Result> {
+    return this.play(query, timeline, `drew ${strokes === 1 ? "1 stroke" : `${strokes} strokes`}`);
+  }
+
+  async play(
+    query: string,
+    { events, points, duration }: Timeline,
+    done = `played ${duration / 1000} s of input`,
+  ): Promise<Result> {
+    this.guard();
+    const window = await this.windowOrIcon(query);
+    for (const point of points) this.checkPoint(window, point);
+    const { pid, window_id } = window;
+    const args = { pid, window_id, events };
+    const ways = this.atPoint(window, Desktop.ways({ tool: "input_timeline", args }, true));
+    for (const way of ways) way.wait = duration + 30_000;
+    return this.act(window, done, ways, { point: points[0] });
   }
 
   async hover(target: Target): Promise<Result> {

@@ -16,6 +16,7 @@ const OPTIONS = {
   double: { type: "boolean" },
   right: { type: "boolean" },
   middle: { type: "boolean" },
+  eraser: { type: "boolean" },
   hold: { type: "string" },
   text: { type: "string" },
   gone: { type: "string" },

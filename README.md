@@ -44,6 +44,9 @@ The first command downloads the driver from its GitHub release and checks its ha
 - **Points** are pixels of the last screenshot of the window. Use them for programs that do not name their elements, such as games.
 - **Icons at the clock** belong to programs that can run without a window, such as messengers. The list of windows names the visible ones. `tray NAME` presses an icon, and `tray NAME --right` opens its menu. If no visible icon matches, the command also looks at the hidden icons.
 - **Actions** work in the background if the program permits it. Then they do not move the mouse and do not bring the window to the front. If the program refuses this way and nothing was sent, the real mouse and keyboard follow, and the answer tells so. An action with an unknown result is not repeated.
+- **Drawing** works with `drag` for plain lines and with `pen` for lines with pressure, tilt and an eraser: `desktop-axi pen w3 150,300,0.1 600,300,1 1100,300,0.1`. The pressure shows only in programs and brushes that use it.
+- **Timed input** is for games and other programs that need keys held or pressed at exact times: `desktop-axi play w3 hold:w wait:500 Space wait:500 release:w`. The driver sends all of it in one call and releases every key at the end, also after an error. At most 2 minutes and 5000 events fit into one command.
+- `pen` and `play` always use the real pen, mouse and keyboard, so the window comes to the front.
 - **Answers** also tell which windows opened or closed because of the action.
 
 A small process in the background keeps the driver and the references of one agent. It ends after 30 minutes without a command.
