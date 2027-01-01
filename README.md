@@ -78,7 +78,7 @@ npm run check
 
 The tests use a desktop in memory. `test/live/window.ps1` opens a window with one control of each kind, for a check on a real desktop.
 
-A release has two packages: `desktop-axi.tgz`, and `hc-desktop.tgz` for Circus, from `HC_NAMES=1 npm pack`. The second one uses the names of the commands of Circus ([scripts/hc-names.ts](scripts/hc-names.ts)).
+A release has two packages: `desktop-axi.tgz`, and `circus-desktop.tgz` for Circus, from `CIRCUS_NAMES=1 npm pack`. The second one uses the names of the commands of Circus ([scripts/circus-names.ts](scripts/circus-names.ts)).
 
 ## License
 

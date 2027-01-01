@@ -1,6 +1,6 @@
 {
   "name": "@alexshpunt/desktop-axi",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Windows of programs from the command line, for coding agents",
   "keywords": [
@@ -31,7 +31,7 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/main.js --log-level=warning --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\" && node scripts/hc-names.ts",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/main.js --log-level=warning --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\" && node scripts/circus-names.ts",
     "prepare": "npm run build",
     "format": "oxfmt .",
     "typecheck": "tsc --noEmit",
