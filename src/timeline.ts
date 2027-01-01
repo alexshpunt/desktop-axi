@@ -123,7 +123,7 @@ function keysOf(text: string, step: string): string[] {
   // chordOf reads an empty text as the space bar.
   const { modifiers, key } = chordOf(text || "nothing");
   if (!(key in BUTTONS) && !KEY.test(key))
-    throw wrong(`There is no key ${JSON.stringify(text)} in ${step}. Nothing was sent.`, STEP_HELP);
+    throw wrong(`There is no key for ${JSON.stringify(step)}. Nothing was sent.`, STEP_HELP);
   return [...modifiers, key];
 }
 
