@@ -1,5 +1,8 @@
 # desktop-axi
 
+> [!NOTE]
+> desktop-axi is now in [Agent Computer Use](https://github.com/alexshpunt/agent-computer-use/tree/develop/packages/desktop-axi). This repository is an archive with the releases up to 0.3.1.
+
 `desktop-axi` controls the windows of Windows programs from the command line. It is made for coding agents: an agent reads a window as text, and then clicks, types and looks again. For web pages, use [agent-browser](https://github.com/vercel-labs/agent-browser).
 
 The project follows the [AXI](https://axi.md/) pattern, as [linear-axi](https://github.com/alexshpunt/linear-axi) and [websearch-axi](https://github.com/alexshpunt/websearch-axi).
